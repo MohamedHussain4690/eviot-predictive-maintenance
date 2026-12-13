@@ -61,10 +61,6 @@ def _normalize_to_canonical_schema(df):
     if 'asset_code' not in df.columns:
         df['asset_code'] = [f'EV-FLT-{101 + (i % 50):03d}' for i in range(n_samples)]
 
-    # Add inverter_efficiency_pct if missing (derive from battery health)
-    if 'inverter_efficiency_pct' not in df.columns:
-        df['inverter_efficiency_pct'] = 95 - (100 - df['battery_soh_pct'] * 100) * 0.3
-
     # Normalize battery percentages (Kaggle uses 0-1, we need 0-100)
     if df['battery_soh_pct'].max() <= 1.0:
         df['battery_soh_pct'] *= 100
@@ -72,6 +68,10 @@ def _normalize_to_canonical_schema(df):
         df['battery_soc_pct'] *= 100
     if df['brake_pad_wear_pct'].max() <= 1.0:
         df['brake_pad_wear_pct'] *= 100
+
+    # Add inverter_efficiency_pct if missing (derive from normalized battery health)
+    if 'inverter_efficiency_pct' not in df.columns:
+        df['inverter_efficiency_pct'] = 95 - (100 - df['battery_soh_pct']) * 0.3
 
     # ========================================================================
     # PHYSICS-BASED TARGET DERIVATION (replaces uncorrelated Kaggle targets)

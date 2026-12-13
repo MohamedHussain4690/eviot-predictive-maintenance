@@ -1,7 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { Asset, TelemetryLog, PredictionResponse, ShapDriver, TelemetryInput } from '../types/telemetry';
 import { getAssetTelemetry, predictTelemetry } from '../lib/api';
-import { Cpu, Activity, AlertTriangle, ShieldAlert, CheckCircle2, Sliders, RefreshCw, Sparkles, Wrench } from 'lucide-react';
+import { getRiskTier, getRulColorClass, formatFailureMode, getFailureModeDarkTextClass } from '../lib/risk';
+import { Cpu, RefreshCw, Sparkles, Wrench } from 'lucide-react';
 
 interface DiagnosticsInspectorProps {
   selectedAsset: Asset | null;
@@ -99,23 +100,26 @@ export const DiagnosticsInspector: React.FC<DiagnosticsInspectorProps> = ({ sele
   const maxImpact = Math.max(...activeShapDrivers.map(d => d.impact), 0.001);
 
   const currentRisk = latestPrediction ? latestPrediction.failure_probability : selectedAsset.current_risk_score;
+  const riskTier = getRiskTier(currentRisk);
   const currentRul = latestPrediction ? latestPrediction.estimated_rul_hours : selectedAsset.estimated_rul_hours;
-  const currentMode = latestPrediction ? latestPrediction.predicted_failure_mode : (currentRisk >= 0.40 ? "Thermal / Battery" : "Healthy");
+  const rulColorClass = getRulColorClass(riskTier, currentRul);
+  const rawMode = latestPrediction ? latestPrediction.predicted_failure_mode : selectedAsset.predicted_failure_mode;
+  const currentMode = formatFailureMode(rawMode, riskTier);
 
   return (
-    <div className="bg-[#111214] text-[#F5F5F2] border border-white/10 rounded-xl shadow-lg overflow-hidden flex flex-col h-full">
+    <div className="bg-[#111214] text-[#F5F5F2] border border-white/10 rounded-xl shadow-lg overflow-hidden flex flex-col">
       {/* Inspector Header */}
       <div className="bg-[#18191D] px-5 py-3.5 border-b border-white/10 flex items-center justify-between">
         <div>
           <div className="flex items-center gap-2">
-            <span className="w-2 h-2 rounded-full bg-emerald-400"></span>
-            <h2 className="text-sm font-bold font-mono text-white tracking-wider">{selectedAsset.asset_code} // DIAGNOSTICS</h2>
+            <span className={`w-2 h-2 rounded-full ${riskTier === 'CRITICAL' ? 'bg-[#DC2626]' : riskTier === 'WARNING' ? 'bg-[#D97706]' : 'bg-emerald-400'}`}></span>
+            <h2 className="text-sm font-bold font-mono text-white tracking-wider">{selectedAsset.asset_code} • DIAGNOSTICS</h2>
           </div>
           <p className="text-xs text-white/50 font-mono mt-0.5">{selectedAsset.model_type}</p>
         </div>
         <div className="text-right font-mono">
           <div className="text-xs text-white/60">RISK SCORE</div>
-          <div className={`text-sm font-bold ${currentRisk >= 0.70 ? 'text-[#DC2626]' : currentRisk >= 0.40 ? 'text-[#D97706]' : 'text-emerald-400'}`}>
+          <div className={`text-sm font-bold ${riskTier === 'CRITICAL' ? 'text-red-400' : riskTier === 'WARNING' ? 'text-amber-400' : 'text-emerald-400'}`}>
             {(currentRisk * 100).toFixed(1)}%
           </div>
         </div>
@@ -145,11 +149,11 @@ export const DiagnosticsInspector: React.FC<DiagnosticsInspectorProps> = ({ sele
             <div className="grid grid-cols-2 gap-3">
               <div className="bg-[#18191D] border border-white/10 p-3 rounded-lg">
                 <div className="text-[11px] text-white/50">PREDICTED MODE</div>
-                <div className="text-sm font-bold text-white mt-1">{currentMode}</div>
+                <div className={`text-sm font-bold mt-1 ${getFailureModeDarkTextClass(currentMode)}`}>{currentMode}</div>
               </div>
               <div className="bg-[#18191D] border border-white/10 p-3 rounded-lg">
                 <div className="text-[11px] text-white/50">ESTIMATED RUL</div>
-                <div className="text-sm font-bold text-emerald-400 mt-1">{currentRul.toFixed(0)} hours</div>
+                <div className={`text-sm font-bold mt-1 ${rulColorClass}`}>{currentRul.toFixed(0)} hours</div>
               </div>
             </div>
 
@@ -175,12 +179,15 @@ export const DiagnosticsInspector: React.FC<DiagnosticsInspectorProps> = ({ sele
                       <div className="flex items-center gap-2">
                         <div className="flex-1 bg-black/40 h-2 rounded-full overflow-hidden flex">
                           <div
-                            className={`h-full rounded-full transition-all duration-500 ${isRisky ? 'bg-[#DC2626] ml-auto' : 'bg-[#059669]'}`}
-                            style={{ width: `${barWidth}%` }}
+                            className={`h-full rounded-full transition-all duration-500 ${isRisky ? 'bg-red-600 ml-auto' : 'bg-emerald-600'}`}
+                            style={{
+                              width: `${barWidth}%`,
+                              backgroundColor: isRisky ? '#DC2626' : '#059669'
+                            }}
                           ></div>
                         </div>
                         <span className={`text-[11px] font-bold ${isRisky ? 'text-red-400' : 'text-emerald-400'}`}>
-                          {isRisky ? '+' : '-'}{driver.impact.toFixed(3)}
+                          {isRisky ? '+' : '-'}{Math.abs(driver.impact).toFixed(3)}
                         </span>
                       </div>
                       <div className="text-[10px] text-white/40 uppercase tracking-tight">

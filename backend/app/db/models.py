@@ -41,6 +41,7 @@ class Asset(Base):
     odometer_km: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
     current_risk_score: Mapped[float] = mapped_column(Float, nullable=False, default=0.0, index=True)
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="healthy")  # "healthy" | "warning" | "critical"
+    predicted_failure_mode: Mapped[str] = mapped_column(String(50), nullable=False, default="Nominal — No Fault")
     estimated_rul_hours: Mapped[float] = mapped_column(Float, nullable=False, default=500.0)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
 

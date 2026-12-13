@@ -1,7 +1,8 @@
 import React, { useState, useEffect } from 'react';
-import { MaintenanceTicket } from '../types/telemetry';
-import { getTickets, updateTicket } from '../lib/api';
-import { Wrench, ShieldAlert, AlertTriangle, CheckCircle2, UserCheck, Lock, Send, RefreshCw } from 'lucide-react';
+import { MaintenanceTicket, UserAccount } from '../types/telemetry';
+import { getTickets, getUsers, updateTicket } from '../lib/api';
+import { formatShapSummaryChips, getFailureModeBadgeStyle } from '../lib/risk';
+import { Wrench, Lock } from 'lucide-react';
 
 interface TicketTriageQueueProps {
   role: 'supervisor' | 'technician';
@@ -10,6 +11,7 @@ interface TicketTriageQueueProps {
 
 export const TicketTriageQueue: React.FC<TicketTriageQueueProps> = ({ role, refreshTrigger }) => {
   const [tickets, setTickets] = useState<MaintenanceTicket[]>([]);
+  const [users, setUsers] = useState<UserAccount[]>([]);
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [loading, setLoading] = useState<boolean>(true);
   const [resolvingTicketId, setResolvingTicketId] = useState<string | null>(null);
@@ -28,13 +30,20 @@ export const TicketTriageQueue: React.FC<TicketTriageQueueProps> = ({ role, refr
   };
 
   useEffect(() => {
+    getUsers().then(setUsers).catch((err) => console.error('Failed to load users:', err));
+  }, []);
+
+  useEffect(() => {
     loadTickets();
   }, [statusFilter, refreshTrigger]);
 
-  const handleAssignTech = async (ticketId: string, email: string) => {
+  const handleAssignTech = async (ticketId: string, userIdOrEmail: string) => {
     if (role !== 'supervisor') return;
     try {
-      await updateTicket(ticketId, { assigned_to: email, status: 'in_progress' });
+      await updateTicket(ticketId, {
+        assigned_to: userIdOrEmail,
+        status: userIdOrEmail ? 'in_progress' : 'open'
+      });
       await loadTickets();
     } catch (err) {
       console.error('Failed to assign ticket:', err);
@@ -57,164 +66,245 @@ export const TicketTriageQueue: React.FC<TicketTriageQueueProps> = ({ role, refr
 
   const getSeverityBadge = (severity: string) => {
     if (severity === 'P1') {
-      return <span className="px-2 py-0.5 rounded text-[11px] font-mono font-bold bg-red-100 text-[#DC2626] border border-red-200">P1 CRITICAL</span>;
+      return (
+        <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-mono font-semibold bg-red-100 text-[#DC2626] border border-red-200 whitespace-nowrap">
+          P1 CRITICAL
+        </span>
+      );
     }
     if (severity === 'P2') {
-      return <span className="px-2 py-0.5 rounded text-[11px] font-mono font-bold bg-amber-100 text-[#D97706] border border-amber-200">P2 WARNING</span>;
+      return (
+        <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-mono font-semibold bg-amber-100 text-[#D97706] border border-amber-200 whitespace-nowrap">
+          P2 WARNING
+        </span>
+      );
     }
-    return <span className="px-2 py-0.5 rounded text-[11px] font-mono font-bold bg-blue-100 text-blue-700 border border-blue-200">P3 ROUTINE</span>;
+    return (
+      <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-mono font-semibold bg-blue-100 text-blue-700 border border-blue-200 whitespace-nowrap">
+        P3 ROUTINE
+      </span>
+    );
   };
 
   const getStatusBadge = (status: string) => {
     if (status === 'resolved') {
-      return <span className="px-2 py-0.5 rounded text-[11px] font-mono font-bold bg-emerald-100 text-[#059669]">RESOLVED</span>;
+      return (
+        <span className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-mono font-semibold bg-emerald-100 text-[#059669] border border-emerald-200 whitespace-nowrap">
+          RESOLVED
+        </span>
+      );
     }
     if (status === 'in_progress') {
-      return <span className="px-2 py-0.5 rounded text-[11px] font-mono font-bold bg-purple-100 text-purple-700">IN PROGRESS</span>;
+      return (
+        <span className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-mono font-semibold bg-blue-100 text-blue-700 border border-blue-200 whitespace-nowrap">
+          IN PROGRESS
+        </span>
+      );
     }
-    return <span className="px-2 py-0.5 rounded text-[11px] font-mono font-bold bg-neutral-200 text-neutral-800">OPEN</span>;
+    return (
+      <span className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-mono font-semibold bg-neutral-200 text-neutral-800 border border-neutral-300 whitespace-nowrap">
+        OPEN
+      </span>
+    );
   };
 
   return (
-    <div className="bg-white border border-[#111214]/15 rounded-xl shadow-xs overflow-hidden flex flex-col mt-6">
+    <div className="bg-white border border-[#111214]/15 rounded-xl shadow-xs overflow-hidden flex flex-col">
       {/* Header & Filter Tabs */}
-      <div className="bg-[#F5F5F2] px-5 py-3 border-b border-[#111214]/10 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
-        <div>
-          <h3 className="text-sm font-bold tracking-wide uppercase text-[#111214] flex items-center gap-2">
-            <Wrench className="w-4 h-4 text-[#DC2626]" />
-            Maintenance Work Orders // RBAC Triage Queue
+      <div className="bg-[#F5F5F2] px-5 sm:px-6 py-4 border-b border-[#111214]/10 flex flex-col 2xl:flex-row 2xl:items-center justify-between gap-3">
+        <div className="min-w-0">
+          <h3 className="text-xs sm:text-sm font-bold tracking-wide uppercase text-[#111214] flex items-center gap-2 whitespace-nowrap">
+            <Wrench className="w-4 h-4 text-[#DC2626] shrink-0" />
+            <span>MAINTENANCE WORK ORDERS • RBAC TRIAGE QUEUE</span>
           </h3>
-          <p className="text-xs text-[#111214]/60 font-mono">Automated P1/P2 work orders & technician dispatch</p>
+          <p className="text-xs text-[#111214]/60 font-mono mt-0.5">Automated P1/P2 work orders &amp; technician dispatch</p>
         </div>
 
         {/* Status Filter & Role Indicator */}
-        <div className="flex items-center gap-3">
-          <div className="bg-white border border-[#111214]/10 p-1 rounded-lg flex items-center gap-1 text-xs font-mono">
+        <div className="flex items-center gap-2 shrink-0 flex-wrap sm:flex-nowrap">
+          <div className="bg-white border border-[#111214]/10 p-0.5 rounded-lg flex items-center gap-0.5 text-[11px] font-mono shrink-0">
             {['all', 'open', 'in_progress', 'resolved'].map((f) => (
               <button
                 key={f}
                 onClick={() => setStatusFilter(f)}
-                className={`px-2.5 py-1 rounded uppercase transition-colors ${statusFilter === f ? 'bg-[#111214] text-white font-bold' : 'text-[#111214]/70 hover:text-black'}`}
+                className={`px-2 py-1 rounded uppercase transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  statusFilter === f ? 'bg-[#111214] text-white font-bold' : 'text-[#111214]/70 hover:text-black'
+                }`}
               >
                 {f.replace('_', ' ')}
               </button>
             ))}
           </div>
 
-          <div className="text-[11px] font-mono px-2.5 py-1 bg-neutral-200 text-neutral-800 rounded font-bold">
+          <div className="text-[11px] font-mono px-2.5 py-1 bg-neutral-200 text-neutral-800 rounded font-bold whitespace-nowrap shrink-0">
             ROLE: {role.toUpperCase()}
           </div>
         </div>
       </div>
 
-      {/* Ticket List */}
-      <div className="overflow-x-auto">
+      {/* Work Order Cards Stack */}
+      <div className="p-4 sm:p-5">
         {tickets.length === 0 ? (
           <div className="p-8 text-center text-neutral-400 font-mono text-xs">
             {loading ? 'Loading work orders...' : 'No maintenance tickets match the current filter. Fleet operating normally.'}
           </div>
         ) : (
-          <table className="w-full text-left border-collapse font-mono text-xs">
-            <thead>
-              <tr className="border-b border-[#111214]/10 text-[11px] uppercase tracking-wider text-[#111214]/60 bg-[#F9F9F7]">
-                <th className="py-3 px-4 font-semibold">Severity / ID</th>
-                <th className="py-3 px-4 font-semibold">Asset Code</th>
-                <th className="py-3 px-4 font-semibold">Predicted Failure Mode</th>
-                <th className="py-3 px-4 font-semibold">SHAP Risk Drivers</th>
-                <th className="py-3 px-4 font-semibold">Status</th>
-                <th className="py-3 px-4 font-semibold text-right">RBAC Action</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[#111214]/10">
-              {tickets.map((ticket) => (
-                <tr key={ticket.id} className="hover:bg-neutral-50 transition-colors">
-                  <td className="py-3.5 px-4">
-                    <div className="space-y-1">
+          <div className="space-y-3">
+            {tickets.map((ticket) => {
+              const shapChips = formatShapSummaryChips(ticket.shap_summary, 3);
+              const isSupervisor = role === 'supervisor';
+
+              return (
+                <div
+                  key={ticket.id}
+                  className="rounded-lg border border-zinc-200/90 bg-white p-4 hover:border-zinc-300 transition-colors"
+                >
+                  {/* Tier 1: Primary Metadata & RBAC Controls */}
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    {/* Left Cluster */}
+                    <div className="flex flex-wrap items-center gap-2.5">
                       {getSeverityBadge(ticket.severity)}
-                      <div className="text-[10px] text-neutral-400">#{ticket.id.slice(0, 8)}</div>
-                    </div>
-                  </td>
-
-                  <td className="py-3.5 px-4 font-bold text-neutral-900">
-                    {ticket.asset_code || 'EV-FLT-???'}
-                  </td>
-
-                  <td className="py-3.5 px-4">
-                    <span className="font-bold text-red-600">{ticket.predicted_failure_mode}</span>
-                  </td>
-
-                  <td className="py-3.5 px-4 max-w-xs text-neutral-600 text-[11px] truncate" title={ticket.shap_summary || ''}>
-                    {ticket.shap_summary || 'N/A'}
-                  </td>
-
-                  <td className="py-3.5 px-4">
-                    {getStatusBadge(ticket.status)}
-                    {ticket.resolution_notes && (
-                      <div className="text-[10px] text-emerald-600 mt-0.5 truncate max-w-[150px]" title={ticket.resolution_notes}>
-                        Note: {ticket.resolution_notes}
-                      </div>
-                    )}
-                  </td>
-
-                  <td className="py-3.5 px-4 text-right space-x-2">
-                    {/* Supervisor Assignment Control */}
-                    {role === 'supervisor' ? (
-                      <select
-                        value={ticket.assigned_to || ''}
-                        onChange={(e) => handleAssignTech(ticket.id, e.target.value)}
-                        className="bg-neutral-100 border border-neutral-300 rounded px-2 py-1 text-[11px] font-mono"
-                      >
-                        <option value="">Assign Tech...</option>
-                        <option value="tech@eviot.io">tech@eviot.io</option>
-                        <option value="supervisor@eviot.io">supervisor@eviot.io</option>
-                      </select>
-                    ) : (
-                      <span className="inline-flex items-center gap-1 text-[10px] text-neutral-400 bg-neutral-100 px-2 py-1 rounded" title="Supervisor role required to assign tickets">
-                        <Lock className="w-3 h-3" /> SUPERVISOR ONLY
+                      <span className="font-mono font-bold text-sm text-zinc-900 whitespace-nowrap">
+                        {ticket.asset_code || 'EV-FLT-???'}
                       </span>
-                    )}
-
-                    {/* Technician / Supervisor Repair Actions */}
-                    {ticket.status === 'open' && (
-                      <button
-                        onClick={() => handleStatusUpdate(ticket.id, 'in_progress')}
-                        className="bg-neutral-900 text-white hover:bg-neutral-800 px-2.5 py-1 rounded text-[11px] font-bold"
+                      <span
+                        className={`inline-flex items-center px-2 py-0.5 rounded text-xs font-mono font-semibold border whitespace-nowrap ${getFailureModeBadgeStyle(
+                          ticket.predicted_failure_mode
+                        )}`}
                       >
-                        START REPAIR
-                      </button>
-                    )}
+                        {ticket.predicted_failure_mode}
+                      </span>
+                      <span className="font-mono text-xs text-zinc-400 whitespace-nowrap">
+                        #{ticket.id.slice(0, 8)}
+                      </span>
+                    </div>
 
-                    {ticket.status === 'in_progress' && resolvingTicketId !== ticket.id && (
-                      <button
-                        onClick={() => setResolvingTicketId(ticket.id)}
-                        className="bg-emerald-600 text-white hover:bg-emerald-700 px-2.5 py-1 rounded text-[11px] font-bold"
+                    {/* Right Cluster */}
+                    <div className="flex flex-wrap items-center gap-2">
+                      {getStatusBadge(ticket.status)}
+
+                      <div
+                        className="inline-flex items-center gap-1"
+                        title={isSupervisor ? 'Assign technician' : 'Supervisor role required to assign tickets'}
                       >
-                        RESOLVE
-                      </button>
-                    )}
-
-                    {resolvingTicketId === ticket.id && (
-                      <div className="mt-2 flex items-center gap-1 justify-end">
-                        <input
-                          type="text"
-                          placeholder="Resolution notes..."
-                          value={resolutionNotes}
-                          onChange={(e) => setResolutionNotes(e.target.value)}
-                          className="border border-neutral-300 rounded px-2 py-1 text-[11px] w-36"
-                        />
-                        <button
-                          onClick={() => handleStatusUpdate(ticket.id, 'resolved', resolutionNotes)}
-                          className="bg-emerald-600 text-white px-2 py-1 rounded text-[11px] font-bold"
+                        {!isSupervisor && <Lock className="w-3.5 h-3.5 text-zinc-400 shrink-0" />}
+                        <select
+                          value={ticket.assigned_to || ''}
+                          disabled={!isSupervisor}
+                          onChange={(e) => handleAssignTech(ticket.id, e.target.value)}
+                          className={`border rounded px-2.5 py-1 text-xs font-mono max-w-[165px] ${
+                            isSupervisor
+                              ? 'bg-neutral-50 border-neutral-300 text-zinc-800 cursor-pointer hover:border-zinc-400'
+                              : 'bg-zinc-100 border-zinc-200 text-zinc-400 cursor-not-allowed opacity-80'
+                          }`}
                         >
-                          SAVE
+                          <option value="">Assign Tech...</option>
+                          {users.length > 0 ? (
+                            users.map((u) => (
+                              <option key={u.id} value={u.id}>
+                                {u.email}
+                              </option>
+                            ))
+                          ) : (
+                            <>
+                              <option value="tech@eviot.io">tech@eviot.io</option>
+                              <option value="supervisor@eviot.io">supervisor@eviot.io</option>
+                            </>
+                          )}
+                        </select>
+                      </div>
+
+                      {ticket.status === 'open' && (
+                        <button
+                          onClick={() => handleStatusUpdate(ticket.id, 'in_progress')}
+                          className="bg-neutral-900 text-white hover:bg-neutral-800 px-3 py-1.5 rounded text-xs font-medium whitespace-nowrap cursor-pointer transition-colors"
+                        >
+                          START REPAIR
                         </button>
+                      )}
+
+                      {ticket.status === 'in_progress' && resolvingTicketId !== ticket.id && (
+                        <button
+                          onClick={() => setResolvingTicketId(ticket.id)}
+                          className="bg-emerald-600 text-white hover:bg-emerald-700 px-3 py-1.5 rounded text-xs font-medium whitespace-nowrap cursor-pointer transition-colors"
+                        >
+                          RESOLVE
+                        </button>
+                      )}
+
+                      {ticket.status === 'resolved' && (
+                        <button
+                          onClick={() => handleStatusUpdate(ticket.id, 'open')}
+                          className="bg-white border border-zinc-300 text-zinc-700 hover:bg-zinc-50 px-3 py-1.5 rounded text-xs font-medium whitespace-nowrap cursor-pointer transition-colors"
+                        >
+                          REOPEN
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Inline Resolution Notes Input */}
+                  {resolvingTicketId === ticket.id && (
+                    <div className="mt-3 pt-2.5 border-t border-zinc-100 flex flex-wrap items-center justify-end gap-2">
+                      <input
+                        type="text"
+                        placeholder="Enter resolution notes..."
+                        value={resolutionNotes}
+                        onChange={(e) => setResolutionNotes(e.target.value)}
+                        className="border border-neutral-300 rounded px-2.5 py-1.5 text-xs font-mono flex-1 min-w-[200px]"
+                      />
+                      <button
+                        onClick={() => handleStatusUpdate(ticket.id, 'resolved', resolutionNotes)}
+                        className="bg-emerald-600 text-white hover:bg-emerald-700 px-3 py-1.5 rounded text-xs font-medium whitespace-nowrap cursor-pointer"
+                      >
+                        SAVE
+                      </button>
+                      <button
+                        onClick={() => {
+                          setResolvingTicketId(null);
+                          setResolutionNotes('');
+                        }}
+                        className="bg-white border border-zinc-300 text-zinc-700 hover:bg-zinc-50 px-3 py-1.5 rounded text-xs font-medium whitespace-nowrap cursor-pointer"
+                      >
+                        CANCEL
+                      </button>
+                    </div>
+                  )}
+
+                  {/* Tier 2: SHAP Root-Cause Drivers & Resolution Note */}
+                  <div className="mt-3 pt-2.5 border-t border-zinc-100 flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-[11px] font-mono uppercase tracking-wider text-zinc-400 mr-1">
+                        ROOT CAUSES:
+                      </span>
+                      {shapChips.length > 0 ? (
+                        shapChips.map((chip, idx) => (
+                          <span
+                            key={idx}
+                            className={`inline-flex items-center text-[11px] font-mono px-2 py-0.5 rounded border whitespace-nowrap ${
+                              chip.isRisky
+                                ? 'bg-red-50 text-red-700 border-red-200'
+                                : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                            }`}
+                          >
+                            {chip.label}
+                          </span>
+                        ))
+                      ) : (
+                        <span className="text-zinc-400 text-xs font-mono">N/A</span>
+                      )}
+                    </div>
+
+                    {ticket.resolution_notes && (
+                      <div className="text-xs text-emerald-700 font-medium">
+                        Resolution: {ticket.resolution_notes}
                       </div>
                     )}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
         )}
       </div>
     </div>

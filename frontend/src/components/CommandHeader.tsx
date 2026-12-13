@@ -1,6 +1,7 @@
 import React from 'react';
-import { Activity, ShieldAlert, AlertTriangle, Zap, Play, RefreshCw, Radio, Upload } from 'lucide-react';
+import { Activity, ShieldAlert, AlertTriangle, Zap, Play, Radio, Upload } from 'lucide-react';
 import { Asset } from '../types/telemetry';
+import { getRiskTier } from '../lib/risk';
 
 interface CommandHeaderProps {
   assets: Asset[];
@@ -24,62 +25,72 @@ export const CommandHeader: React.FC<CommandHeaderProps> = ({
   onOpenBatchUpload
 }) => {
   const totalFleet = assets.length;
-  const criticalCount = assets.filter(a => a.current_risk_score >= 0.70).length;
-  const warningCount = assets.filter(a => a.current_risk_score >= 0.40 && a.current_risk_score < 0.70).length;
+  const criticalCount = assets.filter(a => getRiskTier(a.current_risk_score) === 'CRITICAL').length;
+  const warningCount = assets.filter(a => getRiskTier(a.current_risk_score) === 'WARNING').length;
   const avgRul = totalFleet > 0 ? Math.round(assets.reduce((acc, a) => acc + a.estimated_rul_hours, 0) / totalFleet) : 0;
 
   return (
-    <header className="bg-[#111214] text-[#F5F5F2] border-b border-[#27272A] px-6 py-3.5 flex flex-col md:flex-row items-center justify-between gap-4">
-      {/* Brand & Pulse */}
-      <div className="flex items-center gap-4">
-        <div className="flex items-center gap-2">
-          <div className="w-3 h-3 bg-[#059669] rounded-full animate-pulse"></div>
-          <h1 className="text-lg font-bold tracking-wider font-mono text-white">EVIoT // TELEMETRY OS</h1>
+    <header className="bg-[#111214] text-[#F5F5F2] border-b border-[#27272A] px-3 2xl:px-6 py-2.5 flex flex-wrap xl:flex-nowrap items-center justify-between gap-1.5 2xl:gap-2">
+      {/* Brand, Online Indicator & Model Metric */}
+      <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-1.5 whitespace-nowrap shrink-0">
+          <span className="w-2 h-2 bg-[#059669] rounded-full animate-pulse shrink-0"></span>
+          <h1 className="text-xs 2xl:text-sm font-bold tracking-wide font-mono text-white whitespace-nowrap">
+            EVIoT FLEET TELEMETRY
+          </h1>
+          <span className="hidden sm:inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold bg-emerald-950 text-emerald-400 border border-emerald-500/30 whitespace-nowrap shrink-0">
+            SYS ONLINE
+          </span>
         </div>
-        <div className="hidden lg:flex items-center gap-2 text-xs font-mono px-2.5 py-1 bg-[#18191D] border border-white/10 rounded">
-          <span className="text-emerald-400">XGBOOST</span>
-          <span className="text-white/40">|</span>
+
+        <div className="hidden md:flex items-center gap-1.5 text-[10px] 2xl:text-[11px] font-mono px-2 py-1 bg-[#18191D] border border-white/10 rounded whitespace-nowrap shrink-0">
+          <span className="text-emerald-400 font-semibold">XGBOOST</span>
+          <span className="text-white/30">|</span>
           <span className="text-white/80">PR-AUC {modelPrAuc.toFixed(4)}</span>
         </div>
       </div>
 
       {/* Fleet Telemetry Inline Counters */}
-      <div className="hidden xl:flex items-center divide-x divide-white/10 bg-[#18191D] border border-white/10 rounded-lg px-4 py-1.5 font-mono text-xs">
-        <div className="px-3 flex items-center gap-2">
-          <Activity className="w-4 h-4 text-blue-400" />
+      <div className="hidden xl:flex items-center divide-x divide-white/10 bg-[#18191D] border border-white/10 rounded-lg px-1 py-1 font-mono text-[10px] 2xl:text-[11px] shrink-0">
+        <div className="px-2 flex items-center gap-1 whitespace-nowrap shrink-0">
+          <Activity className="w-3 h-3 text-blue-400 shrink-0" />
           <span className="text-white/60">FLEET:</span>
           <span className="font-bold text-white">{totalFleet}</span>
         </div>
-        <div className="px-3 flex items-center gap-2">
-          <ShieldAlert className="w-4 h-4 text-[#DC2626]" />
+        <div className="px-2 flex items-center gap-1 whitespace-nowrap shrink-0">
+          <ShieldAlert className="w-3 h-3 text-[#DC2626] shrink-0" />
           <span className="text-white/60">CRITICAL:</span>
           <span className="font-bold text-[#DC2626]">{criticalCount}</span>
         </div>
-        <div className="px-3 flex items-center gap-2">
-          <AlertTriangle className="w-4 h-4 text-[#D97706]" />
+        <div className="px-2 flex items-center gap-1 whitespace-nowrap shrink-0">
+          <AlertTriangle className="w-3 h-3 text-[#D97706] shrink-0" />
           <span className="text-white/60">WARNING:</span>
           <span className="font-bold text-[#D97706]">{warningCount}</span>
         </div>
-        <div className="px-3 flex items-center gap-2">
-          <Zap className="w-4 h-4 text-emerald-400" />
-          <span className="text-white/60">AVG RUL:</span>
+        <div className="px-2 flex items-center gap-1 whitespace-nowrap shrink-0">
+          <Zap className="w-3 h-3 text-emerald-400 shrink-0" />
+          <span className="text-white/60"><span className="hidden 2xl:inline">AVG </span>RUL:</span>
           <span className="font-bold text-white">{avgRul}h</span>
         </div>
       </div>
 
       {/* Role Toggle & Actions */}
-      <div className="flex items-center gap-3">
+      <div className="flex items-center gap-1.5 shrink-0 flex-wrap sm:flex-nowrap">
         {/* Role Switcher */}
-        <div className="bg-[#18191D] border border-white/10 p-1 rounded-lg flex items-center text-xs font-mono">
+        <div className="bg-[#18191D] border border-white/10 p-0.5 rounded-lg flex items-center text-[10px] 2xl:text-[11px] font-mono shrink-0">
           <button
             onClick={() => onRoleChange('supervisor')}
-            className={`px-3 py-1 rounded transition-colors ${role === 'supervisor' ? 'bg-white/20 text-white font-bold' : 'text-white/60 hover:text-white'}`}
+            className={`px-2 py-1 rounded transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              role === 'supervisor' ? 'bg-white/20 text-white font-bold' : 'text-white/60 hover:text-white'
+            }`}
           >
             SUPERVISOR
           </button>
           <button
             onClick={() => onRoleChange('technician')}
-            className={`px-3 py-1 rounded transition-colors ${role === 'technician' ? 'bg-white/20 text-white font-bold' : 'text-white/60 hover:text-white'}`}
+            className={`px-2 py-1 rounded transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              role === 'technician' ? 'bg-white/20 text-white font-bold' : 'text-white/60 hover:text-white'
+            }`}
           >
             TECHNICIAN
           </button>
@@ -88,28 +99,32 @@ export const CommandHeader: React.FC<CommandHeaderProps> = ({
         {/* Batch CSV Upload Button */}
         <button
           onClick={onOpenBatchUpload}
-          className="flex items-center gap-2 bg-neutral-900 text-white hover:bg-neutral-800 font-mono text-xs font-bold px-3.5 py-1.5 rounded-lg shadow-sm transition-all cursor-pointer"
+          className="flex items-center gap-1 bg-[#18191D] border border-white/15 text-white hover:bg-white/10 font-mono text-[10px] 2xl:text-[11px] font-bold px-2 py-1.5 rounded-lg transition-all cursor-pointer whitespace-nowrap shrink-0"
         >
-          <Upload className="w-3.5 h-3.5 fill-current" />
-          BATCH CSV UPLOAD
+          <Upload className="w-3 h-3 shrink-0" />
+          <span>BATCH CSV<span className="hidden 2xl:inline"> UPLOAD</span></span>
         </button>
 
         {/* Auto Stream Toggle */}
         <button
           onClick={onToggleAutoStream}
-          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-mono border transition-all ${autoStream ? 'bg-emerald-950 border-emerald-500 text-emerald-300' : 'bg-[#18191D] border-white/10 text-white/70 hover:border-white/30'}`}
+          className={`flex items-center gap-1 px-2 py-1.5 rounded-lg text-[10px] 2xl:text-[11px] font-mono border transition-all cursor-pointer whitespace-nowrap shrink-0 ${
+            autoStream
+              ? 'bg-emerald-950 border-emerald-500 text-emerald-300'
+              : 'bg-[#18191D] border-white/10 text-white/70 hover:border-white/30'
+          }`}
         >
-          <Radio className={`w-3.5 h-3.5 ${autoStream ? 'animate-pulse text-emerald-400' : ''}`} />
-          {autoStream ? 'STREAMING (4s)' : 'AUTO-STREAM'}
+          <Radio className={`w-3 h-3 shrink-0 ${autoStream ? 'animate-pulse text-emerald-400' : ''}`} />
+          <span>{autoStream ? 'STREAMING (4s)' : 'AUTO-STREAM'}</span>
         </button>
 
         {/* Manual Tick Button */}
         <button
           onClick={() => onStreamTick(false)}
-          className="flex items-center gap-2 bg-white text-[#111214] hover:bg-white/90 font-mono text-xs font-bold px-3.5 py-1.5 rounded-lg shadow-sm transition-all cursor-pointer"
+          className="flex items-center gap-1 bg-white text-[#111214] hover:bg-white/90 font-mono text-[10px] 2xl:text-[11px] font-bold px-2.5 py-1.5 rounded-lg shadow-sm transition-all cursor-pointer whitespace-nowrap shrink-0"
         >
-          <Play className="w-3.5 h-3.5 fill-current" />
-          STREAM TICK
+          <Play className="w-3 h-3 fill-current shrink-0" />
+          <span>STREAM TICK</span>
         </button>
       </div>
     </header>

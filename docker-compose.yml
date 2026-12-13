@@ -1,5 +1,3 @@
-version: '3.8'
-
 services:
   backend:
     build:
@@ -9,16 +7,16 @@ services:
       - "8000:8000"
     environment:
       - PYTHONUNBUFFERED=1
-    env_file:
-      - .env
+      - DATABASE_URL=sqlite+aiosqlite:///./predictive_maint.db
+      - CORS_ORIGINS=http://localhost:3000,http://127.0.0.1:3000,http://localhost:5175,http://127.0.0.1:5175
 
   frontend:
     build:
       context: ./frontend
       dockerfile: Dockerfile
+      args:
+        VITE_API_URL: http://localhost:8000/api/v1
     ports:
       - "3000:80"
-    environment:
-      - VITE_API_URL=http://localhost:8000/api/v1
     depends_on:
       - backend

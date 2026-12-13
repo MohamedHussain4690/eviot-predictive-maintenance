@@ -7,7 +7,7 @@ import { DiagnosticsInspector } from './components/DiagnosticsInspector';
 import { TelemetryTrendChart } from './components/TelemetryTrendChart';
 import { TicketTriageQueue } from './components/TicketTriageQueue';
 import { BatchUploadDrawer } from './components/BatchUploadDrawer';
-import { ShieldCheck, Activity, RefreshCw } from 'lucide-react';
+import { RefreshCw } from 'lucide-react';
 
 export function App() {
   const [assets, setAssets] = useState<Asset[]>([]);
@@ -24,12 +24,11 @@ export function App() {
       const [assetsData, healthData] = await Promise.all([getAssets(), getHealth()]);
       setAssets(assetsData);
       setHealth(healthData);
-      if (assetsData.length > 0 && !selectedAsset) {
-        setSelectedAsset(assetsData[0]);
-      } else if (selectedAsset) {
-        // Refresh selected asset reference
-        const updated = assetsData.find(a => a.id === selectedAsset.id);
-        if (updated) setSelectedAsset(updated);
+      if (assetsData.length > 0) {
+        setSelectedAsset(prev => {
+          if (!prev) return assetsData[0];
+          return assetsData.find(a => a.id === prev.id) || prev;
+        });
       }
     } catch (err) {
       console.error('Failed to load fleet data:', err);
@@ -60,7 +59,7 @@ export function App() {
       clearInterval(interval);
     }
     return () => clearInterval(interval);
-  }, [autoStream, selectedAsset]);
+  }, [autoStream]);
 
   const handleStreamTick = async (forceWarning = false) => {
     try {
@@ -78,7 +77,7 @@ export function App() {
       <div className="min-h-screen bg-[#F5F5F2] flex items-center justify-center font-mono text-sm">
         <div className="flex items-center gap-3">
           <RefreshCw className="w-5 h-5 animate-spin text-[#111214]" />
-          <span>CONNECTING TO EVIoT TELEMETRY OS...</span>
+          <span>CONNECTING TO EVIoT FLEET TELEMETRY...</span>
         </div>
       </div>
     );
@@ -101,17 +100,15 @@ export function App() {
       />
 
       {/* Main Asymmetric Split-Pane Workspace */}
-      <main className="flex-1 p-6 grid grid-cols-1 lg:grid-cols-12 gap-6 max-w-[1800px] w-full mx-auto">
+      <main className="flex-1 p-5 sm:p-6 lg:p-7 grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-7 max-w-[1800px] w-full mx-auto">
         {/* Left Pane (62% width on desktop) — Fleet Telemetry Matrix + Waveform + Triage */}
-        <section className="lg:col-span-7 xl:col-span-8 flex flex-col gap-6">
+        <section className="lg:col-span-7 xl:col-span-8 flex flex-col space-y-6 lg:space-y-7 min-w-0">
           {/* Fleet Telemetry Matrix */}
-          <div className="flex-1 min-h-[480px]">
-            <FleetMatrix
-              assets={assets}
-              selectedAsset={selectedAsset}
-              onSelectAsset={setSelectedAsset}
-            />
-          </div>
+          <FleetMatrix
+            assets={assets}
+            selectedAsset={selectedAsset}
+            onSelectAsset={setSelectedAsset}
+          />
 
           {/* Multi-Sensor Telemetry Waveform Chart */}
           <TelemetryTrendChart selectedAsset={selectedAsset} />
@@ -121,7 +118,7 @@ export function App() {
         </section>
 
         {/* Right Pane (38% width on desktop) — Sticky Diagnostics & SHAP Inspector */}
-        <section className="lg:col-span-5 xl:col-span-4 h-[750px]">
+        <section className="lg:col-span-5 xl:col-span-4 lg:sticky lg:top-6 lg:self-start lg:max-h-[calc(100vh-3rem)] lg:overflow-y-auto rounded-xl">
           <DiagnosticsInspector
             selectedAsset={selectedAsset}
             onPredictionCompleted={() => {

@@ -1,6 +1,7 @@
 """
 FastAPI application entrypoint with CORS configuration, lifespan model loading, and database initialization.
 """
+import os
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -30,11 +31,14 @@ app = FastAPI(
     lifespan=lifespan
 )
 
-# Configure CORS for local Vite development and frontend clients
+# Configure CORS for local Vite development and deployed frontend clients (e.g., Vercel -> Render)
+raw_cors = os.getenv("CORS_ORIGINS", "*").strip()
+cors_origins = [origin.strip() for origin in raw_cors.split(",") if origin.strip()] if raw_cors != "*" else ["*"]
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
+    allow_origins=cors_origins,
+    allow_credentials=(cors_origins != ["*"]),
     allow_methods=["*"],
     allow_headers=["*"],
 )

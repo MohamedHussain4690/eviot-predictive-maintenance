@@ -12,16 +12,38 @@ class TelemetrySimulator:
 
     def __init__(self):
         self.asset_codes = [f"EV-FLT-{i}" for i in range(101, 109)]
+        self._odometers = {
+            f"EV-FLT-{i}": float(25000 + (i - 101) * 12500)
+            for i in range(101, 109)
+        }
         # Cache a pool of realistic telemetry rows from load_or_generate_data()
         try:
             self._df_pool = load_or_generate_data()
         except Exception:
             self._df_pool = None
 
-    def generate_tick(self, asset_code: str = None, force_warning: bool = False) -> TelemetryInput:
-        """Generate a single realistic telemetry payload for an asset."""
+    def pick_asset_code(self) -> str:
+        """Select a fleet asset code for simulation."""
+        return random.choice(self.asset_codes)
+
+    def generate_tick(
+        self,
+        asset_code: str = None,
+        force_warning: bool = False,
+        current_odometer_km: float | None = None
+    ) -> TelemetryInput:
+        """Generate a single realistic telemetry payload for an asset while advancing lifetime odometer."""
         if asset_code is None:
-            asset_code = random.choice(self.asset_codes)
+            asset_code = self.pick_asset_code()
+
+        base_odometer = (
+            float(current_odometer_km)
+            if current_odometer_km is not None and current_odometer_km > 0
+            else self._odometers.get(asset_code, 35000.0)
+        )
+        trip_delta_km = random.uniform(0.5, 12.0)
+        odometer = round(base_odometer + trip_delta_km, 2)
+        self._odometers[asset_code] = odometer
 
         if self._df_pool is not None and not self._df_pool.empty:
             # Sample a random row from the dataset
@@ -39,7 +61,6 @@ class TelemetrySimulator:
             vibration = float(row['vibration_rms_mms'])
             brake_wear = float(row['brake_pad_wear_pct'])
             tire_press = float(row['tire_pressure_psi'])
-            odometer = float(row['odometer_km'])
 
             if force_warning:
                 # Inject degradation spikes
@@ -61,7 +82,6 @@ class TelemetrySimulator:
             vibration = random.uniform(1.2, 3.8) if not force_warning else random.uniform(6.0, 9.0)
             brake_wear = random.uniform(20.0, 65.0) if not force_warning else random.uniform(80.0, 95.0)
             tire_press = random.uniform(30.0, 35.0)
-            odometer = random.uniform(15000.0, 95000.0)
 
         return TelemetryInput(
             asset_code=asset_code,

@@ -9,6 +9,7 @@ from typing import List
 from fastapi import APIRouter, Depends, HTTPException, status, UploadFile, File, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
+from sqlalchemy.orm import selectinload
 from sqlalchemy import desc
 
 from app.db.session import get_db
@@ -48,6 +49,7 @@ async def list_assets(db: AsyncSession = Depends(get_db)):
             "odometer_km": a.odometer_km,
             "current_risk_score": a.current_risk_score,
             "status": a.status,
+            "predicted_failure_mode": a.predicted_failure_mode,
             "estimated_rul_hours": a.estimated_rul_hours,
             "updated_at": a.updated_at.isoformat() if a.updated_at else None
         })
@@ -98,6 +100,12 @@ async def predict_telemetry(telemetry: TelemetryInput, db: AsyncSession = Depend
     asset_res = await db.execute(select(Asset).where(Asset.asset_code == telemetry.asset_code))
     asset = asset_res.scalar_one_or_none()
 
+    mode_label = (
+        prediction.predicted_failure_mode
+        if prediction.risk_tier != "HEALTHY"
+        else "Nominal — No Fault"
+    )
+
     if not asset:
         asset = Asset(
             asset_code=telemetry.asset_code,
@@ -105,16 +113,18 @@ async def predict_telemetry(telemetry: TelemetryInput, db: AsyncSession = Depend
             odometer_km=telemetry.odometer_km,
             current_risk_score=prediction.failure_probability,
             status=prediction.risk_tier.lower(),
+            predicted_failure_mode=mode_label,
             estimated_rul_hours=prediction.estimated_rul_hours
         )
         db.add(asset)
         await db.flush()
     else:
-        # Requirement 3: Remove max() ratchet so risk score directly reflects latest telemetry
+        # Directly reflect latest telemetry risk score while preserving monotonic lifetime odometer
         asset.current_risk_score = prediction.failure_probability
         asset.status = prediction.risk_tier.lower()
+        asset.predicted_failure_mode = mode_label
         asset.estimated_rul_hours = prediction.estimated_rul_hours
-        asset.odometer_km = telemetry.odometer_km
+        asset.odometer_km = max(asset.odometer_km, telemetry.odometer_km)
 
     drivers_dict = [d.model_dump() for d in prediction.top_shap_drivers]
     telemetry_log = TelemetryLog(
@@ -140,7 +150,9 @@ async def predict_telemetry(telemetry: TelemetryInput, db: AsyncSession = Depend
 
         if not open_ticket:
             severity = "P1" if prediction.failure_probability >= 0.85 else "P2"
-            shap_summary_str = "; ".join([f"{d.feature} ({d.direction})" for d in prediction.top_shap_drivers])
+            shap_summary_str = "; ".join(
+                [f"{d.feature}={d.value} ({d.direction})" for d in prediction.top_shap_drivers]
+            )
 
             new_ticket = MaintenanceTicket(
                 asset_id=asset.id,
@@ -184,20 +196,40 @@ async def predict_batch(file: UploadFile = File(...), db: AsyncSession = Depends
     }
     df = df.rename(columns=column_mapping)
 
-    for col in RAW_FEATURE_COLS:
-        if col not in df.columns:
-            df[col] = 50.0 if 'pct' in col else 100.0
-
     total_rows = len(df)
     if total_rows == 0:
         raise HTTPException(status_code=400, detail="CSV file is empty")
+
+    # Normalize 0-1 decimal percentages to 0-100 if Kaggle-scaled
+    for pct_col in ('battery_soh_pct', 'battery_soc_pct', 'brake_pad_wear_pct'):
+        if pct_col in df.columns:
+            numeric_col = pd.to_numeric(df[pct_col], errors='coerce')
+            if numeric_col.max() <= 1.0:
+                numeric_col = numeric_col * 100.0
+            df[pct_col] = numeric_col
+
+    if 'inverter_efficiency_pct' not in df.columns and 'battery_soh_pct' in df.columns:
+        df['inverter_efficiency_pct'] = 95.0 - (100.0 - df['battery_soh_pct']) * 0.3
+
+    for col in RAW_FEATURE_COLS:
+        if col not in df.columns:
+            df[col] = 50.0 if 'pct' in col else 100.0
+        else:
+            df[col] = pd.to_numeric(df[col], errors='coerce').fillna(50.0 if 'pct' in col else 100.0)
 
     X_batch = df[RAW_FEATURE_COLS]
 
     try:
         probs = predictor.failure_clf.predict_proba(X_batch)[:, 1] if predictor.failure_clf else np.zeros(total_rows)
         modes = predictor.mode_clf.predict(X_batch) if predictor.mode_clf else ["Healthy"] * total_rows
+        mode_probs = (
+            predictor.mode_clf.predict_proba(X_batch)
+            if predictor.mode_clf and hasattr(predictor.mode_clf, "predict_proba")
+            else None
+        )
+        mode_classes = list(predictor.mode_clf.classes_) if predictor.mode_clf and hasattr(predictor.mode_clf, "classes_") else []
         ruls = predictor.rul_reg.predict(X_batch) if predictor.rul_reg else np.ones(total_rows) * 400.0
+        ruls = np.maximum(0.0, ruls)
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Batch inference failed: {e}")
 
@@ -212,11 +244,23 @@ async def predict_batch(file: UploadFile = File(...), db: AsyncSession = Depends
         if prob >= 0.40:
             asset_code = str(df.iloc[idx].get('asset_code', f'EV-FLT-{101 + (idx % 8)}'))
             tier = "CRITICAL" if prob >= 0.70 else "WARNING"
+            mode_val = str(modes[idx])
+            if mode_val in ("Healthy", "Nominal — No Fault", ""):
+                if mode_probs is not None and mode_classes:
+                    non_healthy = [
+                        (float(p), str(c))
+                        for p, c in zip(mode_probs[idx], mode_classes)
+                        if str(c) not in ("Healthy", "Nominal — No Fault", "")
+                    ]
+                    non_healthy.sort(key=lambda x: x[0], reverse=True)
+                    mode_val = non_healthy[0][1] if non_healthy and non_healthy[0][0] > 0 else "Battery"
+                else:
+                    mode_val = "Battery"
             high_risk_assets.append({
                 "asset_code": asset_code,
                 "failure_probability": round(prob, 4),
                 "risk_tier": tier,
-                "predicted_failure_mode": str(modes[idx]),
+                "predicted_failure_mode": mode_val,
                 "estimated_rul_hours": round(float(ruls[idx]), 1)
             })
 
@@ -235,7 +279,16 @@ async def predict_batch(file: UploadFile = File(...), db: AsyncSession = Depends
 @router.post("/simulate/tick")
 async def simulate_tick(asset_code: str = None, force_warning: bool = False, db: AsyncSession = Depends(get_db)):
     """Generate 1 live telemetry step across the fleet and score it via prediction pipeline."""
-    telemetry = simulator.generate_tick(asset_code=asset_code, force_warning=force_warning)
+    target_code = asset_code or simulator.pick_asset_code()
+    asset_res = await db.execute(select(Asset).where(Asset.asset_code == target_code))
+    existing_asset = asset_res.scalar_one_or_none()
+    current_odometer = existing_asset.odometer_km if existing_asset else None
+
+    telemetry = simulator.generate_tick(
+        asset_code=target_code,
+        force_warning=force_warning,
+        current_odometer_km=current_odometer
+    )
     prediction = await predict_telemetry(telemetry, db)
     return {
         "telemetry_simulated": telemetry.model_dump(),
@@ -243,25 +296,33 @@ async def simulate_tick(asset_code: str = None, force_warning: bool = False, db:
     }
 
 
+@router.get("/users", response_model=List[dict])
+async def list_users(db: AsyncSession = Depends(get_db)):
+    """List RBAC users available for maintenance ticket assignment."""
+    result = await db.execute(select(User).order_by(User.email))
+    users = result.scalars().all()
+    return [{"id": u.id, "email": u.email, "role": u.role} for u in users]
+
+
 @router.get("/tickets", response_model=List[TicketResponse])
 async def list_tickets(status_filter: str = None, db: AsyncSession = Depends(get_db)):
     """List maintenance tickets with optional status filter."""
-    query = select(MaintenanceTicket).order_by(desc(MaintenanceTicket.created_at))
+    query = (
+        select(MaintenanceTicket)
+        .options(selectinload(MaintenanceTicket.asset))
+        .order_by(desc(MaintenanceTicket.created_at))
+    )
     if status_filter:
         query = query.where(MaintenanceTicket.status == status_filter)
 
     result = await db.execute(query)
     tickets = result.scalars().all()
 
-    ticket_list = []
-    for t in tickets:
-        asset_res = await db.execute(select(Asset).where(Asset.id == t.asset_id))
-        asset = asset_res.scalar_one_or_none()
-
-        ticket_list.append(TicketResponse(
+    return [
+        TicketResponse(
             id=t.id,
             asset_id=t.asset_id,
-            asset_code=asset.asset_code if asset else None,
+            asset_code=t.asset.asset_code if t.asset else None,
             severity=t.severity,
             predicted_failure_mode=t.predicted_failure_mode,
             shap_summary=t.shap_summary,
@@ -269,14 +330,19 @@ async def list_tickets(status_filter: str = None, db: AsyncSession = Depends(get
             status=t.status,
             resolution_notes=t.resolution_notes,
             created_at=t.created_at
-        ))
-    return ticket_list
+        )
+        for t in tickets
+    ]
 
 
 @router.patch("/tickets/{ticket_id}", response_model=TicketResponse)
 async def update_ticket(ticket_id: str, update: TicketUpdate, db: AsyncSession = Depends(get_db)):
     """Role-gated ticket update endpoint (assign or resolve tickets)."""
-    ticket_res = await db.execute(select(MaintenanceTicket).where(MaintenanceTicket.id == ticket_id))
+    ticket_res = await db.execute(
+        select(MaintenanceTicket)
+        .options(selectinload(MaintenanceTicket.asset))
+        .where(MaintenanceTicket.id == ticket_id)
+    )
     ticket = ticket_res.scalar_one_or_none()
 
     if not ticket:
@@ -285,20 +351,28 @@ async def update_ticket(ticket_id: str, update: TicketUpdate, db: AsyncSession =
     if update.status is not None:
         ticket.status = update.status
     if update.assigned_to is not None:
-        ticket.assigned_to = update.assigned_to
+        if update.assigned_to == "":
+            ticket.assigned_to = None
+        else:
+            user_res = await db.execute(
+                select(User).where(
+                    (User.id == update.assigned_to) | (User.email == update.assigned_to)
+                )
+            )
+            user = user_res.scalar_one_or_none()
+            if not user:
+                raise HTTPException(status_code=404, detail=f"User {update.assigned_to} not found")
+            ticket.assigned_to = user.id
     if update.resolution_notes is not None:
         ticket.resolution_notes = update.resolution_notes
 
     await db.commit()
     await db.refresh(ticket)
 
-    asset_res = await db.execute(select(Asset).where(Asset.id == ticket.asset_id))
-    asset = asset_res.scalar_one_or_none()
-
     return TicketResponse(
         id=ticket.id,
         asset_id=ticket.asset_id,
-        asset_code=asset.asset_code if asset else None,
+        asset_code=ticket.asset.asset_code if ticket.asset else None,
         severity=ticket.severity,
         predicted_failure_mode=ticket.predicted_failure_mode,
         shap_summary=ticket.shap_summary,

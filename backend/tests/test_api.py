@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker, Asyn
 from app.main import app
 from app.db.session import get_db, Base
 from app.db.models import Asset, User
+from app.services.predictor import predictor
 
 TEST_DB_URL = "sqlite+aiosqlite:///:memory:"
 
@@ -84,6 +85,7 @@ def test_list_assets():
 
 
 def test_predict_endpoint_high_risk():
+    predictor.load_artifacts()
     payload = {
         "asset_code": "EV-FLT-101",
         "battery_soh_pct": 65.0,
@@ -106,17 +108,126 @@ def test_predict_endpoint_high_risk():
     assert response.status_code == 200
     data = response.json()
     assert data["asset_code"] == "EV-FLT-101"
-    assert "failure_probability" in data
-    assert "risk_tier" in data
+    assert data["failure_probability"] >= 0.70
+    assert data["risk_tier"] == "CRITICAL"
+    assert data["auto_ticket_created"] is True
     assert "predicted_failure_mode" in data
     assert "estimated_rul_hours" in data
-    assert "top_shap_drivers" in data
+    assert len(data["top_shap_drivers"]) == 3
     assert isinstance(data["inference_ms"], float)
+
+    # Verify unscaled engineered feature value if cycle_soh_degradation_ratio is in top drivers
+    for drv in data["top_shap_drivers"]:
+        if drv["feature"] == "cycle_soh_degradation_ratio":
+            assert drv["value"] == pytest.approx(850.0 / 65.0, rel=1e-2)
+
+    # Verify risk score updates downward when healthy telemetry arrives
+    healthy_payload = {
+        "asset_code": "EV-FLT-101",
+        "battery_soh_pct": 95.0,
+        "battery_soc_pct": 85.0,
+        "cell_temp_c": 30.0,
+        "ambient_temp_c": 22.0,
+        "charge_cycles": 100,
+        "motor_temp_c": 40.0,
+        "motor_rpm": 2000.0,
+        "motor_torque_nm": 120.0,
+        "inverter_efficiency_pct": 95.0,
+        "vibration_rms_mms": 1.5,
+        "brake_pad_wear_pct": 15.0,
+        "tire_pressure_psi": 33.0,
+        "odometer_km": 75050.0
+    }
+    res2 = client.post("/api/v1/predict", json=healthy_payload)
+    assert res2.status_code == 200
+    assert res2.json()["risk_tier"] == "HEALTHY"
+    assets_res = client.get("/api/v1/assets")
+    asset = next(a for a in assets_res.json() if a["asset_code"] == "EV-FLT-101")
+    assert asset["status"] == "healthy"
+    assert asset["current_risk_score"] < 0.40
+    assert asset["predicted_failure_mode"] == "Nominal — No Fault"
+    assert asset["odometer_km"] >= 75050.0
+
+
+def test_predict_batch_csv():
+    predictor.load_artifacts()
+    csv_content = (
+        "asset_code,battery_soh_pct,battery_soc_pct,cell_temp_c,ambient_temp_c,charge_cycles,"
+        "motor_temp_c,motor_rpm,motor_torque_nm,inverter_efficiency_pct,vibration_rms_mms,"
+        "brake_pad_wear_pct,tire_pressure_psi,odometer_km\n"
+        "EV-FLT-101,0.65,0.30,68.0,28.0,850,80.0,4800,280,82.0,8.0,0.88,28.0,78000\n"
+        "EV-FLT-102,0.94,0.85,32.0,22.0,120,40.0,2200,120,95.0,1.5,0.15,33.0,20000\n"
+    )
+    client = TestClient(app)
+    res = client.post(
+        "/api/v1/predict/batch",
+        files={"file": ("fleet.csv", csv_content.encode("utf-8"), "text/csv")},
+    )
+    assert res.status_code == 200
+    data = res.json()
+    assert data["totalRows"] == 2
+    assert data["criticalAlerts"] >= 1
+    assert len(data["highRiskAssets"]) >= 1
+    for item in data["highRiskAssets"]:
+        assert item["predicted_failure_mode"] != "Healthy"
+
+
+def test_simulate_tick_and_telemetry_history():
+    predictor.load_artifacts()
+    client = TestClient(app)
+    tick_res = client.post("/api/v1/simulate/tick?asset_code=EV-FLT-101&force_warning=true")
+    assert tick_res.status_code == 200
+    tick_data = tick_res.json()
+    assert "prediction" in tick_data
+    assert tick_data["telemetry_simulated"]["odometer_km"] > 45000.0
+
+    hist_res = client.get("/api/v1/assets/EV-FLT-101/telemetry?limit=10")
+    assert hist_res.status_code == 200
+    assert len(hist_res.json()) >= 1
 
 
 def test_tickets_lifecycle():
+    predictor.load_artifacts()
     client = TestClient(app)
+
+    # Trigger an auto-created ticket
+    payload = {
+        "asset_code": "EV-FLT-101",
+        "battery_soh_pct": 62.0,
+        "battery_soc_pct": 25.0,
+        "cell_temp_c": 70.0,
+        "ambient_temp_c": 29.0,
+        "charge_cycles": 900,
+        "motor_temp_c": 85.0,
+        "motor_rpm": 5000.0,
+        "motor_torque_nm": 300.0,
+        "inverter_efficiency_pct": 80.0,
+        "vibration_rms_mms": 8.5,
+        "brake_pad_wear_pct": 90.0,
+        "tire_pressure_psi": 28.0,
+        "odometer_km": 85000.0
+    }
+    pred_res = client.post("/api/v1/predict", json=payload)
+    assert pred_res.status_code == 200
+    assert pred_res.json()["auto_ticket_created"] is True
+
     res = client.get("/api/v1/tickets")
     assert res.status_code == 200
     tickets = res.json()
-    assert isinstance(tickets, list)
+    assert len(tickets) == 1
+    assert tickets[0]["predicted_failure_mode"] != "Healthy"
+    ticket_id = tickets[0]["id"]
+
+    users_res = client.get("/api/v1/users")
+    assert users_res.status_code == 200
+    tech = next(u for u in users_res.json() if u["email"] == "tech@eviot.io")
+
+    patch_res = client.patch(
+        f"/api/v1/tickets/{ticket_id}",
+        json={"assigned_to": "tech@eviot.io", "status": "resolved", "resolution_notes": "Replaced coolant pump"},
+    )
+    assert patch_res.status_code == 200
+    updated = patch_res.json()
+    assert updated["assigned_to"] == tech["id"]
+    assert updated["status"] == "resolved"
+    assert updated["resolution_notes"] == "Replaced coolant pump"

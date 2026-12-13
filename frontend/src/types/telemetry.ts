@@ -5,6 +5,7 @@ export interface Asset {
   odometer_km: number;
   current_risk_score: number;
   status: 'healthy' | 'warning' | 'critical';
+  predicted_failure_mode?: string;
   estimated_rul_hours: number;
   updated_at: string | null;
 }
@@ -72,6 +73,12 @@ export interface MaintenanceTicket {
   status: 'open' | 'in_progress' | 'resolved';
   resolution_notes: string | null;
   created_at: string;
+}
+
+export interface UserAccount {
+  id: string;
+  email: string;
+  role: 'supervisor' | 'technician' | string;
 }
 
 export interface HealthStatus {

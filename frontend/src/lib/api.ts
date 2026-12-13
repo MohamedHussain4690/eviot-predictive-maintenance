@@ -1,4 +1,4 @@
-import { Asset, TelemetryLog, TelemetryInput, PredictionResponse, MaintenanceTicket, HealthStatus } from '../types/telemetry';
+import { Asset, TelemetryLog, TelemetryInput, PredictionResponse, MaintenanceTicket, HealthStatus, UserAccount } from '../types/telemetry';
 
 const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://127.0.0.1:8000/api/v1';
 
@@ -39,6 +39,12 @@ export async function simulateTick(assetCode?: string, forceWarning = false): Pr
     method: 'POST'
   });
   if (!res.ok) throw new Error('Failed to simulate telemetry tick');
+  return res.json();
+}
+
+export async function getUsers(): Promise<UserAccount[]> {
+  const res = await fetch(`${API_BASE_URL}/users`);
+  if (!res.ok) throw new Error('Failed to fetch users');
   return res.json();
 }
 
