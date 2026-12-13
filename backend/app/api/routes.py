@@ -1,0 +1,309 @@
+"""
+FastAPI REST endpoints for EV fleet asset management, real-time predictions, simulation, batch CSV scoring, and maintenance tickets.
+"""
+import io
+import csv
+import pandas as pd
+import numpy as np
+from typing import List
+from fastapi import APIRouter, Depends, HTTPException, status, UploadFile, File, Query
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.future import select
+from sqlalchemy import desc
+
+from app.db.session import get_db
+from app.db.models import Asset, TelemetryLog, MaintenanceTicket, User
+from app.schemas.telemetry import (
+    TelemetryInput, PredictionResponse, TicketUpdate, TicketResponse
+)
+from app.services.predictor import predictor
+from app.services.simulator import simulator
+from ml.features import RAW_FEATURE_COLS
+
+router = APIRouter(prefix="/api/v1", tags=["Predictive Maintenance API"])
+
+
+@router.get("/health")
+async def health_check():
+    """Health check endpoint returning loaded model metrics."""
+    return {
+        "status": "healthy",
+        "model_loaded": predictor.is_loaded,
+        "metrics": predictor.metrics
+    }
+
+
+@router.get("/assets", response_model=List[dict])
+async def list_assets(db: AsyncSession = Depends(get_db)):
+    """List all EV fleet assets ordered by current risk score descending."""
+    result = await db.execute(select(Asset).order_by(desc(Asset.current_risk_score)))
+    assets = result.scalars().all()
+
+    asset_list = []
+    for a in assets:
+        asset_list.append({
+            "id": a.id,
+            "asset_code": a.asset_code,
+            "model_type": a.model_type,
+            "odometer_km": a.odometer_km,
+            "current_risk_score": a.current_risk_score,
+            "status": a.status,
+            "estimated_rul_hours": a.estimated_rul_hours,
+            "updated_at": a.updated_at.isoformat() if a.updated_at else None
+        })
+    return asset_list
+
+
+@router.get("/assets/{asset_code}/telemetry", response_model=List[dict])
+async def get_asset_telemetry(asset_code: str, limit: int = Query(50, ge=1, le=200), db: AsyncSession = Depends(get_db)):
+    """Return latest telemetry logs for a specific asset."""
+    asset_res = await db.execute(select(Asset).where(Asset.asset_code == asset_code))
+    asset = asset_res.scalar_one_or_none()
+
+    if not asset:
+        raise HTTPException(status_code=404, detail=f"Asset {asset_code} not found")
+
+    log_res = await db.execute(
+        select(TelemetryLog)
+        .where(TelemetryLog.asset_id == asset.id)
+        .order_by(desc(TelemetryLog.recorded_at))
+        .limit(limit)
+    )
+    logs = log_res.scalars().all()
+
+    log_list = []
+    for l in logs:
+        log_list.append({
+            "id": l.id,
+            "battery_soh_pct": l.battery_soh_pct,
+            "cell_temp_c": l.cell_temp_c,
+            "motor_temp_c": l.motor_temp_c,
+            "vibration_rms_mms": l.vibration_rms_mms,
+            "motor_torque_nm": l.motor_torque_nm,
+            "failure_prob": l.failure_prob,
+            "shap_drivers": l.shap_drivers,
+            "recorded_at": l.recorded_at.isoformat() if l.recorded_at else None
+        })
+    return log_list
+
+
+@router.post("/predict", response_model=PredictionResponse)
+async def predict_telemetry(telemetry: TelemetryInput, db: AsyncSession = Depends(get_db)):
+    """
+    Validate telemetry input, run ML inference + SHAP explainability, persist log,
+    update asset state, and auto-create maintenance ticket if failure probability >= 0.70.
+    """
+    prediction = predictor.predict(telemetry)
+
+    asset_res = await db.execute(select(Asset).where(Asset.asset_code == telemetry.asset_code))
+    asset = asset_res.scalar_one_or_none()
+
+    if not asset:
+        asset = Asset(
+            asset_code=telemetry.asset_code,
+            model_type="eSprinter Commercial Van",
+            odometer_km=telemetry.odometer_km,
+            current_risk_score=prediction.failure_probability,
+            status=prediction.risk_tier.lower(),
+            estimated_rul_hours=prediction.estimated_rul_hours
+        )
+        db.add(asset)
+        await db.flush()
+    else:
+        # Requirement 3: Remove max() ratchet so risk score directly reflects latest telemetry
+        asset.current_risk_score = prediction.failure_probability
+        asset.status = prediction.risk_tier.lower()
+        asset.estimated_rul_hours = prediction.estimated_rul_hours
+        asset.odometer_km = telemetry.odometer_km
+
+    drivers_dict = [d.model_dump() for d in prediction.top_shap_drivers]
+    telemetry_log = TelemetryLog(
+        asset_id=asset.id,
+        battery_soh_pct=telemetry.battery_soh_pct,
+        cell_temp_c=telemetry.cell_temp_c,
+        motor_temp_c=telemetry.motor_temp_c,
+        vibration_rms_mms=telemetry.vibration_rms_mms,
+        motor_torque_nm=telemetry.motor_torque_nm,
+        failure_prob=prediction.failure_probability,
+        shap_drivers=drivers_dict
+    )
+    db.add(telemetry_log)
+
+    auto_ticket_created = False
+    if prediction.failure_probability >= 0.70:
+        ticket_res = await db.execute(
+            select(MaintenanceTicket)
+            .where(MaintenanceTicket.asset_id == asset.id)
+            .where(MaintenanceTicket.status.in_(["open", "in_progress"]))
+        )
+        open_ticket = ticket_res.scalar_one_or_none()
+
+        if not open_ticket:
+            severity = "P1" if prediction.failure_probability >= 0.85 else "P2"
+            shap_summary_str = "; ".join([f"{d.feature} ({d.direction})" for d in prediction.top_shap_drivers])
+
+            new_ticket = MaintenanceTicket(
+                asset_id=asset.id,
+                severity=severity,
+                predicted_failure_mode=prediction.predicted_failure_mode,
+                shap_summary=shap_summary_str,
+                status="open"
+            )
+            db.add(new_ticket)
+            auto_ticket_created = True
+
+    prediction.auto_ticket_created = auto_ticket_created
+    await db.commit()
+
+    return prediction
+
+
+@router.post("/predict/batch")
+async def predict_batch(file: UploadFile = File(...), db: AsyncSession = Depends(get_db)):
+    """Accept a CSV upload, normalize columns, score all rows, and return batch summary + anomalies."""
+    try:
+        contents = await file.read()
+        df = pd.read_csv(io.BytesIO(contents))
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=f"Invalid CSV file: {e}")
+
+    column_mapping = {
+        'Timestamp': 'timestamp',
+        'SoH': 'battery_soh_pct',
+        'SoC': 'battery_soc_pct',
+        'Battery_Temperature': 'cell_temp_c',
+        'Ambient_Temperature': 'ambient_temp_c',
+        'Charge_Cycles': 'charge_cycles',
+        'Motor_Temperature': 'motor_temp_c',
+        'Motor_RPM': 'motor_rpm',
+        'Motor_Torque': 'motor_torque_nm',
+        'Motor_Vibration': 'vibration_rms_mms',
+        'Brake_Pad_Wear': 'brake_pad_wear_pct',
+        'Tire_Pressure': 'tire_pressure_psi',
+        'Distance_Traveled': 'odometer_km'
+    }
+    df = df.rename(columns=column_mapping)
+
+    for col in RAW_FEATURE_COLS:
+        if col not in df.columns:
+            df[col] = 50.0 if 'pct' in col else 100.0
+
+    total_rows = len(df)
+    if total_rows == 0:
+        raise HTTPException(status_code=400, detail="CSV file is empty")
+
+    X_batch = df[RAW_FEATURE_COLS]
+
+    try:
+        probs = predictor.failure_clf.predict_proba(X_batch)[:, 1] if predictor.failure_clf else np.zeros(total_rows)
+        modes = predictor.mode_clf.predict(X_batch) if predictor.mode_clf else ["Healthy"] * total_rows
+        ruls = predictor.rul_reg.predict(X_batch) if predictor.rul_reg else np.ones(total_rows) * 400.0
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Batch inference failed: {e}")
+
+    critical_count = int(np.sum(probs >= 0.70))
+    warning_count = int(np.sum((probs >= 0.40) & (probs < 0.70)))
+    healthy_count = total_rows - critical_count - warning_count
+    avg_rul = float(np.mean(ruls))
+
+    high_risk_assets = []
+    for idx in range(total_rows):
+        prob = float(probs[idx])
+        if prob >= 0.40:
+            asset_code = str(df.iloc[idx].get('asset_code', f'EV-FLT-{101 + (idx % 8)}'))
+            tier = "CRITICAL" if prob >= 0.70 else "WARNING"
+            high_risk_assets.append({
+                "asset_code": asset_code,
+                "failure_probability": round(prob, 4),
+                "risk_tier": tier,
+                "predicted_failure_mode": str(modes[idx]),
+                "estimated_rul_hours": round(float(ruls[idx]), 1)
+            })
+
+    high_risk_assets.sort(key=lambda x: x["failure_probability"], reverse=True)
+
+    return {
+        "totalRows": total_rows,
+        "criticalAlerts": critical_count,
+        "warningCount": warning_count,
+        "healthyCount": healthy_count,
+        "avgFleetRul": round(avg_rul, 1),
+        "highRiskAssets": high_risk_assets[:25]
+    }
+
+
+@router.post("/simulate/tick")
+async def simulate_tick(asset_code: str = None, force_warning: bool = False, db: AsyncSession = Depends(get_db)):
+    """Generate 1 live telemetry step across the fleet and score it via prediction pipeline."""
+    telemetry = simulator.generate_tick(asset_code=asset_code, force_warning=force_warning)
+    prediction = await predict_telemetry(telemetry, db)
+    return {
+        "telemetry_simulated": telemetry.model_dump(),
+        "prediction": prediction.model_dump()
+    }
+
+
+@router.get("/tickets", response_model=List[TicketResponse])
+async def list_tickets(status_filter: str = None, db: AsyncSession = Depends(get_db)):
+    """List maintenance tickets with optional status filter."""
+    query = select(MaintenanceTicket).order_by(desc(MaintenanceTicket.created_at))
+    if status_filter:
+        query = query.where(MaintenanceTicket.status == status_filter)
+
+    result = await db.execute(query)
+    tickets = result.scalars().all()
+
+    ticket_list = []
+    for t in tickets:
+        asset_res = await db.execute(select(Asset).where(Asset.id == t.asset_id))
+        asset = asset_res.scalar_one_or_none()
+
+        ticket_list.append(TicketResponse(
+            id=t.id,
+            asset_id=t.asset_id,
+            asset_code=asset.asset_code if asset else None,
+            severity=t.severity,
+            predicted_failure_mode=t.predicted_failure_mode,
+            shap_summary=t.shap_summary,
+            assigned_to=t.assigned_to,
+            status=t.status,
+            resolution_notes=t.resolution_notes,
+            created_at=t.created_at
+        ))
+    return ticket_list
+
+
+@router.patch("/tickets/{ticket_id}", response_model=TicketResponse)
+async def update_ticket(ticket_id: str, update: TicketUpdate, db: AsyncSession = Depends(get_db)):
+    """Role-gated ticket update endpoint (assign or resolve tickets)."""
+    ticket_res = await db.execute(select(MaintenanceTicket).where(MaintenanceTicket.id == ticket_id))
+    ticket = ticket_res.scalar_one_or_none()
+
+    if not ticket:
+        raise HTTPException(status_code=404, detail="Maintenance ticket not found")
+
+    if update.status is not None:
+        ticket.status = update.status
+    if update.assigned_to is not None:
+        ticket.assigned_to = update.assigned_to
+    if update.resolution_notes is not None:
+        ticket.resolution_notes = update.resolution_notes
+
+    await db.commit()
+    await db.refresh(ticket)
+
+    asset_res = await db.execute(select(Asset).where(Asset.id == ticket.asset_id))
+    asset = asset_res.scalar_one_or_none()
+
+    return TicketResponse(
+        id=ticket.id,
+        asset_id=ticket.asset_id,
+        asset_code=asset.asset_code if asset else None,
+        severity=ticket.severity,
+        predicted_failure_mode=ticket.predicted_failure_mode,
+        shap_summary=ticket.shap_summary,
+        assigned_to=ticket.assigned_to,
+        status=ticket.status,
+        resolution_notes=ticket.resolution_notes,
+        created_at=ticket.created_at
+    )

@@ -1,0 +1,307 @@
+import React, { useState, useEffect } from 'react';
+import { Asset, TelemetryLog, PredictionResponse, ShapDriver, TelemetryInput } from '../types/telemetry';
+import { getAssetTelemetry, predictTelemetry } from '../lib/api';
+import { Cpu, Activity, AlertTriangle, ShieldAlert, CheckCircle2, Sliders, RefreshCw, Sparkles, Wrench } from 'lucide-react';
+
+interface DiagnosticsInspectorProps {
+  selectedAsset: Asset | null;
+  onPredictionCompleted: () => void;
+}
+
+export const DiagnosticsInspector: React.FC<DiagnosticsInspectorProps> = ({ selectedAsset, onPredictionCompleted }) => {
+  const [telemetryLogs, setTelemetryLogs] = useState<TelemetryLog[]>([]);
+  const [loadingLogs, setLoadingLogs] = useState(false);
+  const [activeTab, setActiveTab] = useState<'shap' | 'sandbox'>('shap');
+
+  // Sandbox slider state
+  const [cellTemp, setCellTemp] = useState<number>(38.0);
+  const [batterySoh, setBatterySoh] = useState<number>(92.0);
+  const [vibration, setVibration] = useState<number>(2.1);
+  const [motorTorque, setMotorTorque] = useState<number>(180.0);
+  const [runningInference, setRunningInference] = useState<boolean>(false);
+  const [latestPrediction, setLatestPrediction] = useState<PredictionResponse | null>(null);
+
+  // Requirement 2: Dependency fixed to selectedAsset?.id so background polls don't reset sliders
+  useEffect(() => {
+    if (selectedAsset) {
+      loadTelemetry(selectedAsset.asset_code);
+      setCellTemp(38.0);
+      setBatterySoh(92.0 - (selectedAsset.current_risk_score * 20));
+      setVibration(2.0 + (selectedAsset.current_risk_score * 4));
+      setMotorTorque(180.0);
+      setLatestPrediction(null);
+    }
+  }, [selectedAsset?.id]);
+
+  const loadTelemetry = async (assetCode: string) => {
+    setLoadingLogs(true);
+    try {
+      const logs = await getAssetTelemetry(assetCode, 10);
+      setTelemetryLogs(logs);
+    } catch (err) {
+      console.error(err);
+    } finally {
+      setLoadingLogs(false);
+    }
+  };
+
+  const handleRunSandboxInference = async () => {
+    if (!selectedAsset) return;
+    setRunningInference(true);
+    try {
+      const payload: TelemetryInput = {
+        asset_code: selectedAsset.asset_code,
+        battery_soh_pct: batterySoh,
+        battery_soc_pct: 85.0,
+        cell_temp_c: cellTemp,
+        ambient_temp_c: 24.0,
+        charge_cycles: 350,
+        motor_temp_c: cellTemp + 10,
+        motor_rpm: 3200.0,
+        motor_torque_nm: motorTorque,
+        inverter_efficiency_pct: 94.5,
+        vibration_rms_mms: vibration,
+        brake_pad_wear_pct: 45.0,
+        tire_pressure_psi: 32.0,
+        odometer_km: selectedAsset.odometer_km
+      };
+
+      const res = await predictTelemetry(payload);
+      setLatestPrediction(res);
+      onPredictionCompleted();
+    } catch (err) {
+      console.error(err);
+    } finally {
+      setRunningInference(false);
+    }
+  };
+
+  if (!selectedAsset) {
+    return (
+      <div className="bg-[#111214] text-[#F5F5F2] border border-white/10 rounded-xl p-8 flex flex-col items-center justify-center text-center h-full min-h-[500px]">
+        <Cpu className="w-12 h-12 text-white/30 mb-3 animate-pulse" />
+        <h3 className="text-base font-bold font-mono text-white/80">NO ASSET SELECTED</h3>
+        <p className="text-xs text-white/50 max-w-xs mt-1 font-mono">
+          Select an EV asset from the Fleet Matrix to inspect live SHAP risk drivers and run interactive stress simulations.
+        </p>
+      </div>
+    );
+  }
+
+  const latestLog = telemetryLogs.length > 0 ? telemetryLogs[0] : null;
+  const activeShapDrivers = latestPrediction?.top_shap_drivers || (latestLog?.shap_drivers as ShapDriver[]) || [
+    { feature: "cell_temp_c", value: cellTemp, impact: 0.38, direction: cellTemp > 50 ? "increases_risk" : "decreases_risk" },
+    { feature: "battery_soh_pct", value: batterySoh, impact: 0.31, direction: batterySoh < 80 ? "increases_risk" : "decreases_risk" },
+    { feature: "vibration_rms_mms", value: vibration, impact: 0.24, direction: vibration > 4.0 ? "increases_risk" : "decreases_risk" }
+  ];
+
+  // Requirement 3: Normalize SHAP bar widths relative to max absolute impact across drivers
+  const maxImpact = Math.max(...activeShapDrivers.map(d => d.impact), 0.001);
+
+  const currentRisk = latestPrediction ? latestPrediction.failure_probability : selectedAsset.current_risk_score;
+  const currentRul = latestPrediction ? latestPrediction.estimated_rul_hours : selectedAsset.estimated_rul_hours;
+  const currentMode = latestPrediction ? latestPrediction.predicted_failure_mode : (currentRisk >= 0.40 ? "Thermal / Battery" : "Healthy");
+
+  return (
+    <div className="bg-[#111214] text-[#F5F5F2] border border-white/10 rounded-xl shadow-lg overflow-hidden flex flex-col h-full">
+      {/* Inspector Header */}
+      <div className="bg-[#18191D] px-5 py-3.5 border-b border-white/10 flex items-center justify-between">
+        <div>
+          <div className="flex items-center gap-2">
+            <span className="w-2 h-2 rounded-full bg-emerald-400"></span>
+            <h2 className="text-sm font-bold font-mono text-white tracking-wider">{selectedAsset.asset_code} // DIAGNOSTICS</h2>
+          </div>
+          <p className="text-xs text-white/50 font-mono mt-0.5">{selectedAsset.model_type}</p>
+        </div>
+        <div className="text-right font-mono">
+          <div className="text-xs text-white/60">RISK SCORE</div>
+          <div className={`text-sm font-bold ${currentRisk >= 0.70 ? 'text-[#DC2626]' : currentRisk >= 0.40 ? 'text-[#D97706]' : 'text-emerald-400'}`}>
+            {(currentRisk * 100).toFixed(1)}%
+          </div>
+        </div>
+      </div>
+
+      {/* Navigation Tabs */}
+      <div className="flex border-b border-white/10 bg-[#141518] text-xs font-mono">
+        <button
+          onClick={() => setActiveTab('shap')}
+          className={`flex-1 py-2.5 text-center transition-colors border-b-2 ${activeTab === 'shap' ? 'border-white text-white font-bold bg-[#18191D]' : 'border-transparent text-white/50 hover:text-white/80'}`}
+        >
+          SHAP RISK DRIVERS
+        </button>
+        <button
+          onClick={() => setActiveTab('sandbox')}
+          className={`flex-1 py-2.5 text-center transition-colors border-b-2 ${activeTab === 'sandbox' ? 'border-white text-white font-bold bg-[#18191D]' : 'border-transparent text-white/50 hover:text-white/80'}`}
+        >
+          STRESS SANDBOX
+        </button>
+      </div>
+
+      {/* Tab Content */}
+      <div className="p-5 flex-1 overflow-y-auto space-y-5 font-mono">
+        {activeTab === 'shap' ? (
+          <>
+            {/* Quick Summary Cards */}
+            <div className="grid grid-cols-2 gap-3">
+              <div className="bg-[#18191D] border border-white/10 p-3 rounded-lg">
+                <div className="text-[11px] text-white/50">PREDICTED MODE</div>
+                <div className="text-sm font-bold text-white mt-1">{currentMode}</div>
+              </div>
+              <div className="bg-[#18191D] border border-white/10 p-3 rounded-lg">
+                <div className="text-[11px] text-white/50">ESTIMATED RUL</div>
+                <div className="text-sm font-bold text-emerald-400 mt-1">{currentRul.toFixed(0)} hours</div>
+              </div>
+            </div>
+
+            {/* SHAP Bidirectional Drivers */}
+            <div>
+              <div className="flex items-center justify-between mb-3">
+                <h3 className="text-xs font-bold uppercase tracking-wider text-white/70">Top SHAP Risk Drivers</h3>
+                <span className="text-[10px] text-white/40">TreeExplainer (XGBoost)</span>
+              </div>
+
+              <div className="space-y-3">
+                {activeShapDrivers.map((driver, idx) => {
+                  const isRisky = driver.direction === 'increases_risk';
+                  const barWidth = Math.min(100, Math.max(12, (driver.impact / maxImpact) * 100));
+                  return (
+                    <div key={idx} className="bg-[#18191D] border border-white/10 p-3 rounded-lg space-y-2">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="font-bold text-white">{driver.feature}</span>
+                        <span className="text-white/60">Val: <strong className="text-white">{driver.value}</strong></span>
+                      </div>
+
+                      {/* Normalized Divergence Bar */}
+                      <div className="flex items-center gap-2">
+                        <div className="flex-1 bg-black/40 h-2 rounded-full overflow-hidden flex">
+                          <div
+                            className={`h-full rounded-full transition-all duration-500 ${isRisky ? 'bg-[#DC2626] ml-auto' : 'bg-[#059669]'}`}
+                            style={{ width: `${barWidth}%` }}
+                          ></div>
+                        </div>
+                        <span className={`text-[11px] font-bold ${isRisky ? 'text-red-400' : 'text-emerald-400'}`}>
+                          {isRisky ? '+' : '-'}{driver.impact.toFixed(3)}
+                        </span>
+                      </div>
+                      <div className="text-[10px] text-white/40 uppercase tracking-tight">
+                        {isRisky ? '▲ Increases failure risk' : '▼ Decreases failure risk'}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </>
+        ) : (
+          /* Interactive Sensor Stress Sandbox */
+          <div className="space-y-4">
+            <div>
+              <h3 className="text-xs font-bold uppercase tracking-wider text-white/70 mb-1">Interactive Stress Sandbox</h3>
+              <p className="text-[11px] text-white/50">Adjust sensor sliders below to test real-time failure probability and SHAP updates.</p>
+            </div>
+
+            <div className="space-y-3 bg-[#18191D] border border-white/10 p-4 rounded-lg">
+              {/* Cell Temp */}
+              <div>
+                <div className="flex justify-between text-xs mb-1">
+                  <span className="text-white/80">Cell Temp (°C)</span>
+                  <span className="text-emerald-400 font-bold">{cellTemp.toFixed(1)}°C</span>
+                </div>
+                <input
+                  type="range"
+                  min="-10"
+                  max="90"
+                  step="0.5"
+                  value={cellTemp}
+                  onChange={(e) => setCellTemp(parseFloat(e.target.value))}
+                  className="w-full accent-emerald-500 cursor-pointer"
+                />
+              </div>
+
+              {/* Battery SoH */}
+              <div>
+                <div className="flex justify-between text-xs mb-1">
+                  <span className="text-white/80">Battery SoH (%)</span>
+                  <span className="text-emerald-400 font-bold">{batterySoh.toFixed(1)}%</span>
+                </div>
+                <input
+                  type="range"
+                  min="40"
+                  max="100"
+                  step="0.5"
+                  value={batterySoh}
+                  onChange={(e) => setBatterySoh(parseFloat(e.target.value))}
+                  className="w-full accent-emerald-500 cursor-pointer"
+                />
+              </div>
+
+              {/* Vibration RMS */}
+              <div>
+                <div className="flex justify-between text-xs mb-1">
+                  <span className="text-white/80">Vibration RMS (mm/s)</span>
+                  <span className="text-emerald-400 font-bold">{vibration.toFixed(2)} mm/s</span>
+                </div>
+                <input
+                  type="range"
+                  min="0.5"
+                  max="15.0"
+                  step="0.1"
+                  value={vibration}
+                  onChange={(e) => setVibration(parseFloat(e.target.value))}
+                  className="w-full accent-emerald-500 cursor-pointer"
+                />
+              </div>
+
+              {/* Motor Torque */}
+              <div>
+                <div className="flex justify-between text-xs mb-1">
+                  <span className="text-white/80">Motor Torque (Nm)</span>
+                  <span className="text-emerald-400 font-bold">{motorTorque.toFixed(1)} Nm</span>
+                </div>
+                <input
+                  type="range"
+                  min="50"
+                  max="500"
+                  step="5"
+                  value={motorTorque}
+                  onChange={(e) => setMotorTorque(parseFloat(e.target.value))}
+                  className="w-full accent-emerald-500 cursor-pointer"
+                />
+              </div>
+
+              <button
+                onClick={handleRunSandboxInference}
+                disabled={runningInference}
+                className="w-full mt-3 bg-white text-[#111214] hover:bg-neutral-200 font-bold text-xs py-2.5 rounded-lg flex items-center justify-center gap-2 transition-all cursor-pointer disabled:opacity-50"
+              >
+                {runningInference ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
+                RUN LIVE ML INFERENCE
+              </button>
+            </div>
+
+            {latestPrediction && (
+              <div className="bg-[#141518] border border-emerald-500/30 p-3.5 rounded-lg space-y-2">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="text-emerald-400 font-bold">SIMULATION RESULT</span>
+                  <span className="text-white/40">{latestPrediction.inference_ms}ms</span>
+                </div>
+                <div className="flex justify-between text-xs">
+                  <span className="text-white/60">Risk Probability:</span>
+                  <span className={`font-bold ${latestPrediction.failure_probability >= 0.70 ? 'text-red-400' : 'text-emerald-400'}`}>
+                    {(latestPrediction.failure_probability * 100).toFixed(1)}% ({latestPrediction.risk_tier})
+                  </span>
+                </div>
+                {latestPrediction.auto_ticket_created && (
+                  <div className="bg-red-950/60 border border-red-500/50 p-2 rounded text-[11px] text-red-300 flex items-center gap-1.5">
+                    <Wrench className="w-3.5 h-3.5 text-red-400 shrink-0" />
+                    <span>Auto-created P1/P2 maintenance ticket due to critical risk!</span>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};

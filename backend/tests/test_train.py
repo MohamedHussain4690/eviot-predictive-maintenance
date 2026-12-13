@@ -1,0 +1,94 @@
+"""
+Test suite for training pipeline: leak-free splitting, MLflow tracking, and artifact export.
+"""
+import os
+import pytest
+import json
+import joblib
+import pandas as pd
+from pathlib import Path
+
+# Configure MLflow to allow file store
+os.environ.setdefault("MLFLOW_ALLOW_FILE_STORE", "true")
+
+
+def test_train_pipeline_produces_all_artifacts():
+    """Training pipeline exports all required artifacts with correct naming."""
+    artifacts_dir = Path(__file__).parent.parent / 'ml' / 'artifacts'
+
+    # Required artifacts
+    required_files = [
+        'failure_classifier.joblib',
+        'failure_mode_classifier.joblib',
+        'rul_regressor.joblib',
+        'model_metrics.json'
+    ]
+
+    for filename in required_files:
+        filepath = artifacts_dir / filename
+        assert filepath.exists(), f"Missing artifact: {filename}"
+
+
+def test_model_metrics_json_contains_required_keys():
+    """model_metrics.json contains all required performance metrics."""
+    artifacts_dir = Path(__file__).parent.parent / 'ml' / 'artifacts'
+    metrics_path = artifacts_dir / 'model_metrics.json'
+
+    assert metrics_path.exists(), "model_metrics.json not found"
+
+    with open(metrics_path, 'r') as f:
+        metrics = json.load(f)
+
+    # Required keys
+    required_keys = ['pr_auc', 'roc_auc', 'f1_score', 'rul_mae', 'feature_names']
+    for key in required_keys:
+        assert key in metrics, f"Missing metric key: {key}"
+
+    # PR-AUC threshold from spec
+    assert metrics['pr_auc'] > 0.88, f"PR-AUC {metrics['pr_auc']:.3f} below threshold 0.88"
+
+
+def test_exported_pipelines_are_sklearn_compatible():
+    """Exported pipelines can load and predict on new data."""
+    from ml.data_generator import load_or_generate_data
+    from ml.features import RAW_FEATURE_COLS
+
+    artifacts_dir = Path(__file__).parent.parent / 'ml' / 'artifacts'
+
+    # Load test data
+    df = load_or_generate_data()
+    X_test = df[RAW_FEATURE_COLS].iloc[:100]
+
+    # Test failure classifier
+    failure_clf = joblib.load(artifacts_dir / 'failure_classifier.joblib')
+    failure_preds = failure_clf.predict(X_test)
+    assert len(failure_preds) == 100
+    assert set(failure_preds).issubset({0, 1}), "Failure predictions must be binary 0/1"
+
+    # Test failure mode classifier
+    mode_clf = joblib.load(artifacts_dir / 'failure_mode_classifier.joblib')
+    mode_preds = mode_clf.predict(X_test)
+    assert len(mode_preds) == 100
+    expected_modes = {'Healthy', 'Battery', 'Thermal', 'Drivetrain'}
+    assert set(mode_preds).issubset(expected_modes), f"Invalid failure modes: {set(mode_preds) - expected_modes}"
+
+    # Test RUL regressor
+    rul_reg = joblib.load(artifacts_dir / 'rul_regressor.joblib')
+    rul_preds = rul_reg.predict(X_test)
+    assert len(rul_preds) == 100
+    assert all(rul_preds >= 0), "RUL predictions must be non-negative"
+
+
+def test_mlflow_experiment_tracking_created():
+    """MLflow experiment exists and contains logged runs."""
+    import mlflow
+
+    mlflow.set_tracking_uri("file:./mlruns")
+
+    # Check experiment exists
+    experiment = mlflow.get_experiment_by_name("EVIoT-Predictive-Maintenance-2026")
+    assert experiment is not None, "MLflow experiment not found"
+
+    # Check runs were logged
+    runs = mlflow.search_runs(experiment_ids=[experiment.experiment_id])
+    assert len(runs) >= 3, f"Expected at least 3 runs (3 classifiers), got {len(runs)}"

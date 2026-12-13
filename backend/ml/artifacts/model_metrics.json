@@ -1,0 +1,21 @@
+{
+  "pr_auc": 0.9968364519709713,
+  "roc_auc": 0.9995475979958739,
+  "f1_score": 0.9725239616613418,
+  "rul_mae": 16.52613862541501,
+  "feature_names": [
+    "battery_soh_pct",
+    "battery_soc_pct",
+    "cell_temp_c",
+    "ambient_temp_c",
+    "charge_cycles",
+    "motor_temp_c",
+    "motor_rpm",
+    "motor_torque_nm",
+    "inverter_efficiency_pct",
+    "vibration_rms_mms",
+    "brake_pad_wear_pct",
+    "tire_pressure_psi",
+    "odometer_km"
+  ]
+}

@@ -17,8 +17,8 @@ services:
       context: ./frontend
       dockerfile: Dockerfile
     ports:
-      - "3000:3000"
+      - "3000:80"
     environment:
-      - NODE_ENV=development
-    env_file:
-      - .env
+      - VITE_API_URL=http://localhost:8000/api/v1
+    depends_on:
+      - backend

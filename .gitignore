@@ -17,6 +17,7 @@ npm-debug.log
 yarn-error.log
 .env.local
 .env.*.local
+frontend/dist/
 
 # OS
 .DS_Store
@@ -28,9 +29,12 @@ Thumbs.db
 *.swp
 *.swo
 
-# Data & artifacts
-*.csv
-*.pkl
-*.joblib
-ml/artifacts/*.h5
-ml/artifacts/*.pkl
+# Database & tracking (keep artifacts and model_metrics.json tracked)
+*.db
+backend/predictive_maint.db
+backend/mlruns/
+mlruns/
+
+# Data & raw CSVs (keep .gitkeep)
+backend/data/*.csv
+!backend/data/.gitkeep
