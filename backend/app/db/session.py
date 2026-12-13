@@ -2,17 +2,16 @@
 Async SQLAlchemy database engine, session manager, and seed helper.
 Defaults to SQLite with aiosqlite for zero-blocker execution on Windows.
 """
-import os
 from sqlalchemy import inspect, text
 from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker, AsyncSession
 from sqlalchemy.future import select
 
+from app.config import settings
 from app.db.models import Base, User, Asset, MaintenanceTicket
 from app.services.predictor import infer_failure_mode_from_features
 
-# Default SQLite async URL for zero-blocker execution
-DEFAULT_DB_URL = "sqlite+aiosqlite:///./predictive_maint.db"
-DATABASE_URL = os.getenv("DATABASE_URL", DEFAULT_DB_URL)
+# Default SQLite async URL loaded via centralized Settings
+DATABASE_URL = settings.database_url
 
 # Create async engine
 engine = create_async_engine(DATABASE_URL, echo=False, future=True)

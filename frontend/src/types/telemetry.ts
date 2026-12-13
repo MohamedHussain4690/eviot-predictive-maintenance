@@ -81,6 +81,26 @@ export interface UserAccount {
   role: 'supervisor' | 'technician' | string;
 }
 
+export interface BatchPredictionItem {
+  row_index: number;
+  asset_code: string;
+  failure_probability: number;
+  risk_tier: 'CRITICAL' | 'WARNING' | 'HEALTHY';
+  predicted_failure_mode: string;
+  estimated_rul_hours: number;
+  top_driver: string;
+}
+
+export interface BatchResults {
+  total_rows: number;
+  critical_count: number;
+  warning_count: number;
+  healthy_count: number;
+  avg_rul_hours: number;
+  results: BatchPredictionItem[];
+  alerts: BatchPredictionItem[];
+}
+
 export interface HealthStatus {
   status: string;
   model_loaded: boolean;

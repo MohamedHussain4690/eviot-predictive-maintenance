@@ -170,11 +170,49 @@ async def predict_telemetry(telemetry: TelemetryInput, db: AsyncSession = Depend
     return prediction
 
 
+MAX_BATCH_CSV_BYTES = 50 * 1024 * 1024  # 50MB
+
+_DRIVER_LABELS = {
+    "battery_soh_pct": ("Battery SoH", "%"),
+    "battery_soc_pct": ("Battery SoC", "%"),
+    "cell_temp_c": ("Cell Temp", "°C"),
+    "ambient_temp_c": ("Ambient Temp", "°C"),
+    "charge_cycles": ("Charge Cycles", ""),
+    "motor_temp_c": ("Motor Temp", "°C"),
+    "motor_rpm": ("Motor RPM", ""),
+    "motor_torque_nm": ("Motor Torque", " Nm"),
+    "inverter_efficiency_pct": ("Inverter Eff", "%"),
+    "vibration_rms_mms": ("Vibration", " mm/s"),
+    "brake_pad_wear_pct": ("Brake Wear", "%"),
+    "tire_pressure_psi": ("Tire Press", " psi"),
+    "odometer_km": ("Odometer", " km"),
+    "thermal_delta_c": ("Cell Temp Delta", "°C"),
+    "cycle_soh_degradation_ratio": ("Cycle/SoH Ratio", ""),
+    "mechanical_power_kw": ("Mech Power", " kW"),
+    "torque_rpm_stress_index": ("Torque Stress", ""),
+    "wear_velocity_per_1k_km": ("Wear Rate", ""),
+    "vibration_zscore": ("Vibration Z", "σ"),
+}
+
+
+def _format_batch_driver(feat_name: str, val: float, is_risky: bool) -> str:
+    label, unit = _DRIVER_LABELS.get(feat_name, (feat_name.replace("_", " "), ""))
+    arrow = "▲" if is_risky else "▼"
+    return f"{arrow} {label} ({val:.1f}{unit})"
+
+
 @router.post("/predict/batch")
 async def predict_batch(file: UploadFile = File(...), db: AsyncSession = Depends(get_db)):
-    """Accept a CSV upload, normalize columns, score all rows, and return batch summary + anomalies."""
+    """Accept a CSV upload (up to 50MB), normalize columns, score all rows, and return full fleet results."""
     try:
         contents = await file.read()
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=f"Failed to read uploaded file: {e}")
+
+    if len(contents) > MAX_BATCH_CSV_BYTES:
+        raise HTTPException(status_code=413, detail="CSV file exceeds maximum 50MB upload limit")
+
+    try:
         df = pd.read_csv(io.BytesIO(contents))
     except Exception as e:
         raise HTTPException(status_code=400, detail=f"Invalid CSV file: {e}")
@@ -233,17 +271,77 @@ async def predict_batch(file: UploadFile = File(...), db: AsyncSession = Depends
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Batch inference failed: {e}")
 
+    # Compute primary SHAP driver per row in vectorized fashion for <= 500 rows; fast physical heuristic for larger CSVs
+    top_drivers: list[str] = []
+    batch_shap_computed = False
+    if total_rows <= 500 and predictor.failure_clf is not None and predictor.explainer is not None:
+        try:
+            preprocessor = predictor.failure_clf.named_steps.get('preprocessor')
+            physics_transformer = preprocessor.named_steps.get('physics') if preprocessor else None
+            full_df = physics_transformer.transform(X_batch) if physics_transformer is not None else X_batch
+            transformed_x = preprocessor.transform(X_batch) if preprocessor is not None else X_batch.values
+            shap_values = predictor.explainer.shap_values(transformed_x)
+            if isinstance(shap_values, list):
+                shap_matrix = shap_values[1]
+            else:
+                shap_matrix = shap_values
+            feature_names = RAW_FEATURE_COLS + [
+                'thermal_delta_c', 'cycle_soh_degradation_ratio', 'mechanical_power_kw',
+                'torque_rpm_stress_index', 'wear_velocity_per_1k_km', 'vibration_zscore'
+            ]
+            for idx in range(total_rows):
+                row_shap = shap_matrix[idx]
+                top_idx = int(np.argmax(np.abs(row_shap[:len(feature_names)])))
+                feat = feature_names[top_idx]
+                val = float(full_df.iloc[idx][feat]) if feat in full_df.columns else float(transformed_x[idx][top_idx])
+                top_drivers.append(_format_batch_driver(feat, val, float(row_shap[top_idx]) > 0))
+            batch_shap_computed = True
+        except Exception:
+            top_drivers = []
+
+    if not batch_shap_computed:
+        for idx in range(total_rows):
+            row = X_batch.iloc[idx]
+            temp = float(row['cell_temp_c'])
+            soh = float(row['battery_soh_pct'])
+            vib = float(row['vibration_rms_mms'])
+            if temp >= 55.0:
+                top_drivers.append(_format_batch_driver("cell_temp_c", temp, True))
+            elif soh <= 75.0:
+                top_drivers.append(_format_batch_driver("battery_soh_pct", soh, True))
+            elif vib >= 5.0:
+                top_drivers.append(_format_batch_driver("vibration_rms_mms", vib, True))
+            else:
+                top_drivers.append(_format_batch_driver("battery_soh_pct", soh, False))
+
     critical_count = int(np.sum(probs >= 0.70))
     warning_count = int(np.sum((probs >= 0.40) & (probs < 0.70)))
     healthy_count = total_rows - critical_count - warning_count
     avg_rul = float(np.mean(ruls))
 
-    high_risk_assets = []
+    all_results = []
     for idx in range(total_rows):
         prob = float(probs[idx])
-        if prob >= 0.40:
-            asset_code = str(df.iloc[idx].get('asset_code', f'EV-FLT-{101 + (idx % 8)}'))
-            tier = "CRITICAL" if prob >= 0.70 else "WARNING"
+        raw_row = df.iloc[idx]
+        raw_code = raw_row.get('asset_code') if 'asset_code' in df.columns else None
+        if raw_code is None or pd.isna(raw_code) or str(raw_code).strip() == "":
+            raw_code = raw_row.get('vehicle_id') if 'vehicle_id' in df.columns else None
+        asset_code = (
+            str(raw_code).strip()
+            if raw_code is not None and not pd.isna(raw_code) and str(raw_code).strip() != ""
+            else f"ROW-{idx + 1:03d}"
+        )
+
+        if prob >= 0.70:
+            tier = "CRITICAL"
+        elif prob >= 0.40:
+            tier = "WARNING"
+        else:
+            tier = "HEALTHY"
+
+        if tier == "HEALTHY":
+            mode_val = "Nominal — No Fault"
+        else:
             mode_val = str(modes[idx])
             if mode_val in ("Healthy", "Nominal — No Fault", ""):
                 if mode_probs is not None and mode_classes:
@@ -256,23 +354,35 @@ async def predict_batch(file: UploadFile = File(...), db: AsyncSession = Depends
                     mode_val = non_healthy[0][1] if non_healthy and non_healthy[0][0] > 0 else "Battery"
                 else:
                     mode_val = "Battery"
-            high_risk_assets.append({
-                "asset_code": asset_code,
-                "failure_probability": round(prob, 4),
-                "risk_tier": tier,
-                "predicted_failure_mode": mode_val,
-                "estimated_rul_hours": round(float(ruls[idx]), 1)
-            })
 
-    high_risk_assets.sort(key=lambda x: x["failure_probability"], reverse=True)
+        all_results.append({
+            "row_index": idx + 1,
+            "asset_code": asset_code,
+            "failure_probability": round(prob, 4),
+            "risk_tier": tier,
+            "predicted_failure_mode": mode_val,
+            "estimated_rul_hours": round(float(ruls[idx]), 1),
+            "top_driver": top_drivers[idx]
+        })
+
+    all_results.sort(key=lambda x: x["failure_probability"], reverse=True)
+    alerts = [r for r in all_results if r["failure_probability"] >= 0.40]
 
     return {
+        "total_rows": total_rows,
+        "critical_count": critical_count,
+        "warning_count": warning_count,
+        "healthy_count": healthy_count,
+        "avg_rul_hours": round(avg_rul, 1),
+        "results": all_results,
+        "alerts": alerts,
+        # Backwards-compatible summary fields
         "totalRows": total_rows,
         "criticalAlerts": critical_count,
         "warningCount": warning_count,
         "healthyCount": healthy_count,
         "avgFleetRul": round(avg_rul, 1),
-        "highRiskAssets": high_risk_assets[:25]
+        "highRiskAssets": alerts[:25],
     }
 
 

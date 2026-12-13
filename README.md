@@ -1,134 +1,197 @@
-# EVIoT Predictive Maintenance & Equipment Failure Early-Warning Portal
+# EVIoT Fleet Predictive Maintenance Portal
 
-Full-stack commercial EV fleet predictive maintenance console combining **XGBoost / LightGBM** inference, **SHAP `TreeExplainer`** root-cause diagnostics, automated **P1/P2 work-order triage**, and a dual-polarity industrial **React 18 + TypeScript** telemetry UI.
-
----
-
-## Problem Statement
-
-Commercial electric van fleets (`EV-FLT-101`–`EV-FLT-108`) suffer unplanned downtime from battery thermal runaway, cell state-of-health (SoH) degradation, and motor/drivetrain stress. Reactive maintenance catches faults after roadside breakdowns, while black-box failure scores fail to tell technicians *which subsystem* needs service.
-
-This portal ingests 13 live vehicle sensor channels, computes 6 leak-free physics features inside an `sklearn` pipeline, forecasts **48-hour failure probability**, **failure subsystem (`Battery` / `Thermal` / `Drivetrain`)**, and **Remaining Useful Life (RUL)**, explains every prediction with top bidirectional **SHAP** drivers, and automatically dispatches prioritized maintenance tickets.
+An end-to-end **commercial electric vehicle (EV) fleet predictive maintenance platform** combining real-time telemetry ingestion, **XGBoost + LightGBM** failure forecasting, **SHAP `TreeExplainer`** root-cause attribution, automated **P1/P2 maintenance work-order triage**, and a dual-polarity industrial **React 18 + TypeScript** operations console.
 
 ---
 
-## System Architecture
+## 1. Project Overview & Real-World Problem
+
+Commercial electric delivery vans (`EV-FLT-101`–`EV-FLT-108`) face high operational costs when battery thermal runaway, cell state-of-health (SoH) degradation, or motor/drivetrain faults cause unscheduled roadside breakdowns. Traditional scheduled maintenance wastes service capacity on healthy vehicles while missing fast-developing thermal or vibration anomalies between inspections.
+
+**EVIoT Fleet Telemetry** shifts fleet operations from reactive repairs to proactive, explainable maintenance:
+
+- **Predicts 48-Hour Failure Risk:** Scores incoming 13-channel vehicle telemetry and flags `WARNING` (`>= 40%`) and `CRITICAL` (`>= 70%`) assets before breakdown.
+- **Forecasts Remaining Useful Life (RUL):** Estimates remaining operating hours with dedicated gradient-boosted regression.
+- **Explains *Why* with SHAP:** Surfaces the top bidirectional risk-increasing and stabilizing physical drivers so technicians know which subsystem (`Battery`, `Thermal`, or `Drivetrain`) to service immediately.
+- **Automates Work-Order Triage:** Automatically opens deduplicated `P1` (`>= 85%`) and `P2` (`70%–84%`) maintenance tickets with role-separated supervisor dispatch and technician resolution workflows.
+
+---
+
+## 2. System Architecture & Data Flow
 
 ```text
-+--------------------------+       +-------------------------------+       +----------------------------------------+
-| Telemetry Sources        |       | FastAPI + Pydantic v2         |       | ML & Explainability Layer              |
-| - TelemetrySimulator     | ----> | - /api/v1/predict             | ----> | - EVPhysicsFeatureTransformer (13->19) |
-| - Interactive Sandbox    |       | - /api/v1/predict/batch (CSV) |       | - XGBClassifier (Failure <= 48h)       |
-| - Batch CSV Upload       |       | - /api/v1/simulate/tick       |       | - RandomForestClassifier (Fault Mode)  |
-+--------------------------+       | - /api/v1/tickets (RBAC/Triage) |       | - LGBMRegressor (RUL Hours)            |
-                                   +---------------+---------------+       | - SHAP TreeExplainer (Top-3 Drivers)   |
-                                                   |                       +----------------------------------------+
-                                                   v
-                                   +-------------------------------+       +----------------------------------------+
-                                   | Async Persistence             |       | Frontend Telemetry Console             |
-                                   | - SQLAlchemy 2.0 + aiosqlite  | <---> | - React 18 + TypeScript + Vite 5       |
-                                   | - Assets, TelemetryLogs,      |       | - Tailwind CSS v4 + Recharts           |
-                                   |   MaintenanceTickets, Users   |       | - Inter + IBM Plex Mono (tabular-nums) |
-                                   +-------------------------------+       +----------------------------------------+
++-----------------------------------+       +----------------------------------------+       +------------------------------------------+
+| Telemetry & Batch Input Sources   |       | FastAPI + Pydantic v2 API              |       | Leak-Free ML & Explainability Pipeline   |
+|                                   |       |                                        |       |                                          |
+| - Live Fleet Telemetry Simulator  | ----> | - POST /api/v1/predict                 | ----> | - EVPhysicsFeatureTransformer (13 -> 19) |
+| - Interactive Stress Sandbox      |       | - POST /api/v1/predict/batch (<= 50MB) |       | - XGBClassifier (48h Failure Risk)       |
+| - Batch Fleet CSV Upload          |       | - POST /api/v1/simulate/tick           |       | - RandomForestClassifier (Fault Mode)    |
++-----------------------------------+       | - GET/PATCH /api/v1/tickets & /users   |       | - LGBMRegressor (Remaining Useful Life)  |
+                                            +-------------------+--------------------+       | - SHAP TreeExplainer (Top Drivers)       |
+                                                                |                            +------------------------------------------+
+                                                                v
++-----------------------------------+       +----------------------------------------+
+| React 18 + TypeScript Console     |       | Async Persistence Layer                |
+|                                   |       |                                        |
+| - Fleet Telemetry Matrix (Cards)  | <---> | - Async SQLAlchemy 2.0 + aiosqlite     |
+| - Recharts Multi-Sensor Waveforms |       | - Assets, TelemetryLogs,               |
+| - Sticky SHAP & Sandbox Inspector |       |   MaintenanceTickets, RBAC Users       |
+| - RBAC Work Order Triage Queue    |       +----------------------------------------+
++-----------------------------------+
 ```
 
 ---
 
-## Key Features
+## 3. Core Platform Capabilities
 
-- **Real-Time Fleet Telemetry Matrix**: Responsive 2-column asset card grid displaying risk tier (`CRITICAL` / `WARNING` / `HEALTHY`), risk index bar, semantic RUL hours, and monotonic lifetime odometer (`km`).
-- **Live Telemetry Streaming & Simulation**: Manual `STREAM TICK` and 4-second `AUTO-STREAM` polling loop advancing lifetime mileage (`+0.5–12.0 km` per tick) and updating multi-sensor Recharts waveforms (`THERMAL & RISK`, `BATTERY SOH %`, `VIBRATION & TORQUE`).
-- **Bidirectional SHAP Diagnostics & Stress Sandbox**: Inspect unscaled physical risk drivers (crimson `increases_risk` vs. emerald `decreases_risk`) and simulate sensor degradation in real time via interactive sliders.
-- **Automated P1/P2 Work Order Triage Queue**: Auto-creates `P1` (`>= 0.85`) or `P2` (`0.70–0.84`) tickets when failure probability reaches `>= 0.70` (preventing contradictory `"Healthy"` fault modes via probability/SHAP subsystem fallback), with two-tier cards, root-cause chips, status filters, and `SUPERVISOR` / `TECHNICIAN` role controls.
-- **Batch CSV Scoring**: Drag-and-drop or sample CSV scoring via `POST /api/v1/predict/batch` with automatic Kaggle `0–1` percentage normalization and high-risk anomaly table.
+- **Fleet Telemetry Matrix:** Responsive 2-column asset card grid displaying live risk tier (`HEALTHY`, `WARNING`, `CRITICAL`), risk index progress bar, Remaining Useful Life (`RUL`) countdown, and monotonic lifetime odometer (`km`) progression.
+- **Bidirectional SHAP Diagnostics:** Feature-level attribution powered by `shap.TreeExplainer`, rendering unscaled sensor values alongside crimson (`increases_risk`) and emerald (`decreases_risk`) impact bars.
+- **Interactive Sensor Stress Sandbox:** Adjust cell temperature, battery SoH, vibration RMS, and motor torque sliders to run real-time what-if inference and observe live risk, RUL, and SHAP updates.
+- **RBAC Maintenance Work Orders:** Automated P1/P2 ticket creation on critical risk detections with non-healthy fault-mode fallback (`Battery`, `Thermal`, `Drivetrain`), root-cause chips, status filtering (`ALL`, `OPEN`, `IN PROGRESS`, `RESOLVED`), and role-separated controls (`SUPERVISOR` technician assignment vs. `TECHNICIAN` repair & resolution).
+- **Batch CSV Diagnostics (Up to 50MB):** Score entire fleet CSV exports in one upload with automatic `0–1` percentage normalization, summary KPI breakdown (`TOTAL SCORED`, `CRITICAL`, `WARNING`, `HEALTHY`, `AVG FLEET RUL`), and tier-filtered results inspection.
 
 ---
 
-## Model Benchmarks & Error Analysis
+## 4. Model Benchmarks & Error Analysis
 
-Metrics below are sourced directly from [model_metrics.json](backend/ml/artifacts/model_metrics.json) and [error_analysis_report.json](backend/ml/artifacts/error_analysis_report.json) (`6,000`-row held-out validation split, `13.0%` failure rate):
+All metrics below are directly recorded in [`backend/ml/artifacts/model_metrics.json`](backend/ml/artifacts/model_metrics.json) and [`backend/ml/artifacts/error_analysis_report.json`](backend/ml/artifacts/error_analysis_report.json) on a `6,000`-row held-out validation split (`13.0%` positive failure rate).
 
-### Core Artifact Performance
+### Trained Artifact Summary
 
-| Task | Model | Validation Metric |
+| Task | Model Family | Validation Performance |
 | :--- | :--- | :--- |
-| Binary Failure (`<= 48h`) | `XGBClassifier` | **PR-AUC: `0.9968`** \| **ROC-AUC: `0.9995`** \| **F1: `0.9725`** |
-| RUL Regression | `LGBMRegressor` | **Overall MAE: `16.53 hours`** (`< 50h` Critical MAE: **`14.00h`**, RMSE: `17.01h`; `>= 50h` Healthy MAE: `16.93h`, RMSE: `21.14h`) |
-| Failure Mode | `RandomForestClassifier` | Multi-class (`Healthy`, `Battery`, `Thermal`, `Drivetrain`) with non-healthy fallback on `>= 0.40` risk |
+| **48h Failure Classification** | `XGBClassifier` | **PR-AUC:** `0.9968` \| **ROC-AUC:** `0.9995` \| **F1:** `0.9725` |
+| **Remaining Useful Life (RUL)** | `LGBMRegressor` | **Overall MAE:** `16.53 hrs` \| **Critical (`< 50h`) MAE:** `14.00 hrs` (RMSE `17.01 hrs`) \| **Healthy (`>= 50h`) MAE:** `16.93 hrs` (RMSE `21.14 hrs`) |
+| **Failure Mode Attribution** | `RandomForestClassifier` | Multi-class (`Healthy`, `Battery`, `Thermal`, `Drivetrain`) with probability & SHAP-backed non-healthy fallback when risk `>= 40%` |
 
-> **Data Note**: When normalizing Kaggle CSV inputs in [data_generator.py](backend/ml/data_generator.py), uncorrelated raw targets are replaced with physics-calibrated target derivations, which explains the high separation on the validation split.
+> **Engineering Note on Target Calibration:** During preprocessing in [`backend/ml/data_generator.py`](backend/ml/data_generator.py), uncorrelated raw Kaggle labels are replaced with physics-derived thermal, battery degradation, and drivetrain stress targets plus Gaussian noise, explaining the high `PR-AUC` / `ROC-AUC` separation.
 
-### Threshold Calibration & Slice Audit
+### Decision Threshold Calibration
 
-| Probability Threshold | Purpose | Precision | Recall | F1 | False Negative Rate | Confusion Matrix (`TN / FP / FN / TP`) |
-| :--- | :--- | :---: | :---: | :---: | :---: | :--- |
-| **`0.40`** | `WARNING` Early Alert | `0.9635` | **`0.9808`** | `0.9720` | **`0.0192`** | `5191 / 29 / 15 / 765` |
-| **`0.50`** | Default Classification | `0.9694` | `0.9756` | `0.9725` | `0.0244` | `5196 / 24 / 19 / 761` |
-| **`0.70`** | `CRITICAL` & Auto-Ticket | **`0.9768`** | `0.9705` | `0.9736` | `0.0295` | `5202 / 18 / 23 / 757` |
+| Threshold | Operational Role | Precision | Recall | F1 | False Negative Rate | Confusion Matrix (`TN / FP / FN / TP`) |
+| :---: | :--- | :---: | :---: | :---: | :---: | :--- |
+| **`0.40`** | `WARNING` Early-Warning Trigger | `0.9635` | **`0.9808`** | `0.9720` | **`0.0192`** | `5191 / 29 / 15 / 765` |
+| **`0.50`** | Balanced Classification | `0.9694` | `0.9756` | `0.9725` | `0.0244` | `5196 / 24 / 19 / 761` |
+| **`0.70`** | `CRITICAL` & Auto-Ticket Trigger | **`0.9768`** | `0.9705` | `0.9736` | `0.0295` | `5202 / 18 / 23 / 757` |
 
-- **Operating Slice Audit**:
-  - `aged_battery (soh < 75%)`: `n = 887` samples — **PR-AUC `0.9982`**, **Recall `0.9850`**.
-  - Extreme tail slices (`odometer > 100k km`, `ambient_temp > 35°C`, `vibration > 6.0 mm/s`) had `n = 0` in the 6,000-row validation sample, indicating future data collection should oversample extreme operating regimes.
+### Operating-Condition Slice Audit
+
+- **`aged_battery (soh < 75%)`:** `887` validation samples — **PR-AUC `0.9982`**, **Recall `0.9850`**.
+- **Extreme Tail Coverage (`odometer > 100k km`, `ambient_temp > 35°C`, `vibration > 6.0 mm/s`):** `0` samples present in the `6,000`-row validation split, highlighting the value of targeted telemetry collection in extreme operating regimes.
 
 ---
 
-## Quickstart
+## 5. Project Structure
 
-### 1. Local Development
+```text
+predictive-maintenance-portal/
+├── backend/
+│   ├── app/
+│   │   ├── api/routes.py             # REST endpoints (/health, /assets, /predict, /predict/batch, /simulate/tick, /users, /tickets)
+│   │   ├── db/
+│   │   │   ├── models.py             # SQLAlchemy ORM (User, Asset, TelemetryLog, MaintenanceTicket)
+│   │   │   └── session.py            # Async SQLite engine, schema sync, and demo fleet seeding
+│   │   ├── schemas/telemetry.py      # Strict Pydantic v2 input/output contracts
+│   │   ├── services/
+│   │   │   ├── predictor.py          # Joblib model loader, inference, SHAP TreeExplainer, fault fallback
+│   │   │   └── simulator.py          # Fleet telemetry simulator with monotonic odometer progression
+│   │   ├── config.py                 # Pydantic-settings environment configuration
+│   │   └── main.py                   # FastAPI entrypoint with lifespan & configurable CORS
+│   ├── ml/
+│   │   ├── artifacts/                # Tracked .joblib models, model_metrics.json, error_analysis_report.json
+│   │   ├── data_generator.py         # CSV normalizer & synthetic EV fleet telemetry generator
+│   │   ├── features.py               # Leak-free EVPhysicsFeatureTransformer & sklearn preprocessor
+│   │   ├── train.py                  # MLflow benchmarking & artifact export
+│   │   └── error_analysis.py         # Threshold, residual, and slice audit suite
+│   ├── tests/                        # Pytest suite (API, feature pipeline, training artifacts)
+│   ├── Dockerfile                    # Python 3.11 FastAPI container
+│   └── requirements.txt              # Pinned Python dependencies
+├── frontend/
+│   ├── src/
+│   │   ├── components/
+│   │   │   ├── CommandHeader.tsx         # Single-row telemetry bar, KPI counters, role & stream controls
+│   │   │   ├── FleetMatrix.tsx           # 2-column EV fleet asset card grid
+│   │   │   ├── TelemetryTrendChart.tsx   # Multi-sensor Recharts waveform viewer
+│   │   │   ├── DiagnosticsInspector.tsx  # Sticky SHAP risk driver inspector & stress sandbox
+│   │   │   ├── TicketTriageQueue.tsx     # Two-tier RBAC work-order triage queue
+│   │   │   └── BatchUploadDrawer.tsx     # 50MB CSV upload drawer with full fleet tier filters
+│   │   ├── lib/
+│   │   │   ├── api.ts                    # Typed REST API client
+│   │   │   └── risk.ts                   # Shared risk tier, RUL, failure mode & SHAP formatting helpers
+│   │   ├── types/telemetry.ts            # TypeScript domain interfaces
+│   │   ├── App.tsx                       # Dual-polarity workspace layout & polling state
+│   │   └── index.css                     # Inter + IBM Plex Mono theme tokens
+│   ├── Dockerfile                    # Multi-stage Node 20 -> Nginx static container
+│   ├── package.json                  # React 18, TypeScript, Vite, Tailwind CSS v4, Recharts
+│   └── tsconfig.json                 # Strict TypeScript configuration
+├── .env.example                      # Cloud-ready environment variable template
+├── docker-compose.yml                # Full-stack multi-container orchestration
+└── README.md
+```
 
-**Backend (FastAPI + SQLite on port `8000`)**
+---
+
+## 6. Setup & Cloud Deployment Guide
+
+### Environment Variables
+
+Configure variables from [`.env.example`](.env.example):
+
+| Variable | Service | Description | Example |
+| :--- | :--- | :--- | :--- |
+| `DATABASE_URL` | Backend | Async SQLAlchemy database URL | `sqlite+aiosqlite:///./predictive_maint.db` |
+| `CORS_ORIGINS` | Backend | Comma-separated allowed frontend origins (or `*`) | `https://your-frontend.vercel.app` |
+| `SECRET_KEY` | Backend | Application secret key | `<SECURE_RANDOM_STRING>` |
+| `VITE_API_URL` | Frontend | Base URL of the deployed FastAPI API | `<YOUR_DEPLOYED_BACKEND_URL>/api/v1` |
+
+### Deploy Backend on Render
+
+1. Create a new **Web Service** in Render pointing to this repository with **Root Directory** set to `backend`.
+2. **Build Command:**
+   ```bash
+   pip install -r requirements.txt
+   ```
+3. **Start Command:**
+   ```bash
+   uvicorn app.main:app --host 0.0.0.0 --port $PORT
+   ```
+4. Add environment variables `DATABASE_URL=sqlite+aiosqlite:///./predictive_maint.db` and `CORS_ORIGINS=https://<your-vercel-domain>.vercel.app`.
+5. Pre-trained `.joblib` artifacts in `backend/ml/artifacts/` are tracked in Git so inference and SHAP explainability initialize immediately on startup.
+
+### Deploy Frontend on Vercel
+
+1. Import the repository in **Vercel** with **Root Directory** set to `frontend` and **Framework Preset** set to **Vite**.
+2. **Build Command:** `npm run build` | **Output Directory:** `dist`.
+3. Add environment variable `VITE_API_URL=https://<your-render-service>.onrender.com/api/v1`.
+4. Deploy—the compiled static bundle communicates directly with the hosted FastAPI backend via `VITE_API_URL`.
+
+### Run via Docker Compose
 
 ```bash
+docker compose up --build
+```
+
+The compose stack builds the FastAPI backend container and the Nginx-served Vite frontend container with `VITE_API_URL` injected at build time.
+
+### Local Development & Verification
+
+```bash
+# Backend setup & test suite
 cd backend
 python -m venv .venv
-# Windows: .venv\Scripts\activate  |  macOS/Linux: source .venv/bin/activate
 pip install -r requirements.txt
+pytest tests/ -v
 
-# Optional: re-train models & run error analysis
+# Optional: retrain models & regenerate error analysis report
 python ml/train.py
 python -m ml.error_analysis
 
-# Start API server
-python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
-```
+# Start backend API server
+python -m uvicorn app.main:app --reload
 
-**Frontend (Vite + React 18 on port `5175`)**
-
-```bash
-cd frontend
+# Frontend setup, typecheck, build & dev server
+cd ../frontend
 npm install
-npm run dev
-```
-
-Open **http://127.0.0.1:5175/** (API docs at **http://127.0.0.1:8000/docs**).
-
-### 2. Docker Compose
-
-```bash
-docker-compose up --build
-```
-
-- **Frontend (Nginx)**: http://localhost:3000
-- **Backend (FastAPI)**: http://localhost:8000/docs
-
-### 3. Environment Variables (Hosted Deployment e.g. Vercel + Render)
-
-See [.env.example](.env.example):
-
-- `CORS_ORIGINS`: Comma-separated allowed frontend origins on the backend (e.g., `https://your-app.vercel.app,http://localhost:5175`). Defaults to `*`.
-- `VITE_API_URL`: Backend API base URL baked into the frontend build (e.g., `https://your-api.onrender.com/api/v1`).
-- `DATABASE_URL`: Async SQLAlchemy URL (defaults to `sqlite+aiosqlite:///./predictive_maint.db`).
-
----
-
-## Verification Commands
-
-```bash
-# Backend test suite (15 tests)
-cd backend
-python -m pytest -v
-
-# Frontend TypeScript check & production build
-cd frontend
 npx tsc --noEmit && npm run build
+npm run dev
 ```

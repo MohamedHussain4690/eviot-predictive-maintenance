@@ -1,6 +1,7 @@
 import React, { useState, useRef, useEffect } from 'react';
+import { BatchResults } from '../types/telemetry';
 import { predictBatchCsv } from '../lib/api';
-import { getFailureModeBadgeStyle } from '../lib/risk';
+import { getFailureModeBadgeStyle, getRulColorClass } from '../lib/risk';
 import { X, Upload, FileText, AlertTriangle, CheckCircle2, ShieldAlert, Download } from 'lucide-react';
 
 interface BatchUploadDrawerProps {
@@ -8,34 +9,40 @@ interface BatchUploadDrawerProps {
   onClose: () => void;
 }
 
-interface BatchResults {
-  totalRows: number;
-  criticalAlerts: number;
-  avgFleetRul: number;
-  highRiskAssets: Array<{
-    asset_code: string;
-    failure_probability: number;
-    risk_tier: string;
-    predicted_failure_mode: string;
-    estimated_rul_hours: number;
-  }>;
-}
+const MAX_CSV_BYTES = 50 * 1024 * 1024; // 50MB
+const MAX_DISPLAY_ROWS = 100;
+
+type TierFilter = 'ALL' | 'CRITICAL' | 'WARNING' | 'HEALTHY';
 
 export const BatchUploadDrawer: React.FC<BatchUploadDrawerProps> = ({ isOpen, onClose }) => {
   const [file, setFile] = useState<File | null>(null);
   const [dragging, setDragging] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [results, setResults] = useState<BatchResults | null>(null);
+  const [tierFilter, setTierFilter] = useState<TierFilter>('ALL');
   const dragRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (isOpen) {
       setFile(null);
       setResults(null);
+      setTierFilter('ALL');
     }
   }, [isOpen]);
 
   if (!isOpen) return null;
+
+  const validateCsvFile = (candidate: File): boolean => {
+    if (!candidate.name.toLowerCase().endsWith('.csv')) {
+      alert('Please select a .csv file only.');
+      return false;
+    }
+    if (candidate.size > MAX_CSV_BYTES) {
+      alert('CSV file exceeds the maximum 50MB upload limit.');
+      return false;
+    }
+    return true;
+  };
 
   const handleDrag = (e: React.DragEvent) => {
     e.preventDefault();
@@ -49,10 +56,8 @@ export const BatchUploadDrawer: React.FC<BatchUploadDrawerProps> = ({ isOpen, on
     setDragging(false);
     if (e.dataTransfer.files && e.dataTransfer.files[0]) {
       const droppedFile = e.dataTransfer.files[0];
-      if (droppedFile.name.endsWith('.csv')) {
+      if (validateCsvFile(droppedFile)) {
         setFile(droppedFile);
-      } else {
-        alert('Please drop a .csv file only.');
       }
     }
   };
@@ -60,10 +65,8 @@ export const BatchUploadDrawer: React.FC<BatchUploadDrawerProps> = ({ isOpen, on
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.files && e.target.files[0]) {
       const selectedFile = e.target.files[0];
-      if (selectedFile.name.endsWith('.csv')) {
+      if (validateCsvFile(selectedFile)) {
         setFile(selectedFile);
-      } else {
-        alert('Please select a .csv file only.');
       }
     }
   };
@@ -72,10 +75,12 @@ export const BatchUploadDrawer: React.FC<BatchUploadDrawerProps> = ({ isOpen, on
     setUploading(true);
     try {
       const res = await predictBatchCsv(targetFile);
+      setTierFilter('ALL');
       setResults(res);
     } catch (err) {
       console.error('Batch prediction failed:', err);
-      alert('Failed to process batch CSV. Ensure the file format matches expected sensor columns.');
+      const message = err instanceof Error ? err.message : 'Failed to process batch CSV.';
+      alert(`${message} Ensure the file format matches expected sensor columns.`);
     } finally {
       setUploading(false);
     }
@@ -133,7 +138,7 @@ export const BatchUploadDrawer: React.FC<BatchUploadDrawerProps> = ({ isOpen, on
 
       <div className="mt-4 flex items-center justify-center gap-4 text-[11px] text-neutral-500">
         <span className="flex items-center gap-1"><CheckCircle2 className="w-3 h-3" /> .csv only</span>
-        <span className="flex items-center gap-1"><AlertTriangle className="w-3 h-3" /> Max 5MB</span>
+        <span className="flex items-center gap-1"><AlertTriangle className="w-3 h-3" /> Max 50MB</span>
       </div>
 
       <button
@@ -178,93 +183,173 @@ export const BatchUploadDrawer: React.FC<BatchUploadDrawerProps> = ({ isOpen, on
     </button>
   );
 
-  const ResultsSummary = ({ data }: { data: BatchResults }) => (
-    <div className="space-y-4 animate-fade-in">
-      <div className="grid grid-cols-4 gap-3">
-        <div className="bg-neutral-50 border border-neutral-200 p-4 rounded-lg text-center">
-          <div className="text-2xl font-bold font-mono text-neutral-900">{data.totalRows}</div>
-          <div className="text-[11px] text-neutral-600 uppercase">TOTAL ROWS SCORED</div>
-        </div>
-        <div className="bg-red-50 border border-red-200 p-4 rounded-lg text-center">
-          <div className="text-2xl font-bold font-mono text-red-600">{data.criticalAlerts}</div>
-          <div className="text-[11px] text-red-600 uppercase">CRITICAL ALERTS</div>
-        </div>
-        <div className="bg-emerald-50 border border-emerald-200 p-4 rounded-lg text-center">
-          <div className="text-2xl font-bold font-mono text-emerald-700">{data.avgFleetRul.toFixed(0)}h</div>
-          <div className="text-[11px] text-emerald-700 uppercase">AVG FLEET RUL</div>
-        </div>
-        <div className="bg-blue-50 border border-blue-200 p-4 rounded-lg text-center">
-          <div className="text-2xl font-bold font-mono text-blue-700">
-            {data.totalRows > 0 ? Math.round((data.criticalAlerts / data.totalRows) * 100) : 0}%
-          </div>
-          <div className="text-[11px] text-blue-700 uppercase">CRITICAL RATE</div>
-        </div>
-      </div>
+  const ResultsSummary = ({ data }: { data: BatchResults }) => {
+    const filteredRows =
+      tierFilter === 'ALL'
+        ? data.results
+        : data.results.filter((row) => row.risk_tier === tierFilter);
+    const displayedRows = filteredRows.slice(0, MAX_DISPLAY_ROWS);
 
-      {data.highRiskAssets.length > 0 && (
-        <div>
-          <h4 className="text-sm font-bold font-mono text-neutral-900 mb-3 flex items-center gap-2">
-            <ShieldAlert className="w-4 h-4 text-red-500" />
-            HIGH-RISK ANOMALY TABLE
-          </h4>
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs font-mono">
-              <thead>
-                <tr className="border-b border-neutral-300 text-neutral-600 uppercase tracking-wider">
-                  <th className="py-2 px-3 font-semibold">Asset</th>
-                  <th className="py-2 px-3 font-semibold">Risk %</th>
-                  <th className="py-2 px-3 font-semibold">Tier</th>
-                  <th className="py-2 px-3 font-semibold">Failure Mode</th>
-                  <th className="py-2 px-3 font-semibold">RUL (hrs)</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-neutral-200">
-                {data.highRiskAssets.map((asset, idx) => (
-                  <tr key={idx} className="hover:bg-red-50 transition-colors">
-                    <td className="py-2 px-3 align-middle font-bold text-neutral-900 whitespace-nowrap">{asset.asset_code}</td>
-                    <td className="py-2 px-3 align-middle text-red-600 font-bold whitespace-nowrap">{(asset.failure_probability * 100).toFixed(1)}%</td>
-                    <td className="py-2 px-3 align-middle whitespace-nowrap">
-                      <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold whitespace-nowrap ${
-                        asset.risk_tier === 'CRITICAL' ? 'bg-red-100 text-red-600' :
-                        asset.risk_tier === 'WARNING' ? 'bg-amber-100 text-amber-600' :
-                        'bg-emerald-100 text-emerald-600'
-                      }`}>
-                        {asset.risk_tier}
-                      </span>
-                    </td>
-                    <td className="py-2 px-3 align-middle whitespace-nowrap">
-                      <span className={`inline-flex items-center px-2 py-0.5 rounded text-[10px] font-semibold border whitespace-nowrap ${getFailureModeBadgeStyle(asset.predicted_failure_mode)}`}>
-                        {asset.predicted_failure_mode}
-                      </span>
-                    </td>
-                    <td className="py-2 px-3 align-middle text-neutral-700 whitespace-nowrap">{asset.estimated_rul_hours.toFixed(0)}h</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+    const filterTabs: Array<{ key: TierFilter; label: string; count: number }> = [
+      { key: 'ALL', label: 'ALL', count: data.total_rows },
+      { key: 'CRITICAL', label: 'CRITICAL', count: data.critical_count },
+      { key: 'WARNING', label: 'WARNING', count: data.warning_count },
+      { key: 'HEALTHY', label: 'HEALTHY', count: data.healthy_count },
+    ];
+
+    return (
+      <div className="space-y-5 animate-fade-in">
+        {/* 4 Summary KPI Cards */}
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+          <div className="bg-neutral-50 border border-neutral-200 p-3.5 rounded-lg text-center">
+            <div className="text-2xl font-bold font-mono text-neutral-900">{data.total_rows}</div>
+            <div className="text-[11px] text-neutral-600 uppercase mt-0.5">TOTAL SCORED</div>
+          </div>
+          <div className="bg-red-50 border border-red-200 p-3.5 rounded-lg text-center">
+            <div className="text-2xl font-bold font-mono text-[#DC2626]">{data.critical_count}</div>
+            <div className="text-[11px] text-[#DC2626] uppercase mt-0.5">CRITICAL</div>
+          </div>
+          <div className="bg-amber-50 border border-amber-200 p-3.5 rounded-lg text-center">
+            <div className="text-2xl font-bold font-mono text-[#D97706]">{data.warning_count}</div>
+            <div className="text-[11px] text-[#D97706] uppercase mt-0.5">WARNING</div>
+          </div>
+          <div className="bg-emerald-50 border border-emerald-200 p-3.5 rounded-lg text-center">
+            <div className="text-2xl font-bold font-mono text-[#059669]">{data.healthy_count}</div>
+            <div className="text-[11px] text-[#059669] uppercase mt-0.5">HEALTHY</div>
           </div>
         </div>
-      )}
 
-      <div className="flex gap-3 pt-4 border-t border-neutral-200">
-        <button
-          onClick={onClose}
-          className="flex-1 bg-neutral-900 text-white py-2.5 rounded-lg text-xs font-bold hover:bg-neutral-800 transition-colors"
-        >
-          DONE
-        </button>
-        <button
-          onClick={() => {
-            setResults(null);
-            setFile(null);
-          }}
-          className="flex-1 bg-white border border-neutral-300 text-neutral-700 py-2.5 rounded-lg text-xs font-bold hover:bg-neutral-50 transition-colors"
-        >
-          NEW BATCH
-        </button>
+        {/* Full Fleet Batch Diagnostic Results + Filter Tabs */}
+        <div className="space-y-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+            <div className="flex items-center gap-2.5 flex-wrap">
+              <h4 className="text-sm font-bold font-mono text-neutral-900 flex items-center gap-2 whitespace-nowrap">
+                <FileText className="w-4 h-4 text-neutral-700 shrink-0" />
+                <span>BATCH DIAGNOSTIC RESULTS</span>
+              </h4>
+              <span className="text-[11px] font-mono px-2 py-0.5 rounded bg-neutral-100 border border-neutral-200 text-neutral-700 whitespace-nowrap">
+                AVG FLEET RUL: <strong>{data.avg_rul_hours.toFixed(0)}h</strong>
+              </span>
+            </div>
+
+            <div className="bg-[#F5F5F2] border border-neutral-200 p-0.5 rounded-lg inline-flex items-center gap-0.5 text-[11px] font-mono self-start sm:self-auto">
+              {filterTabs.map((tab) => (
+                <button
+                  key={tab.key}
+                  onClick={() => setTierFilter(tab.key)}
+                  className={`px-2 py-1 rounded transition-colors whitespace-nowrap cursor-pointer ${
+                    tierFilter === tab.key
+                      ? 'bg-[#111214] text-white font-bold'
+                      : 'text-neutral-600 hover:text-neutral-900'
+                  }`}
+                >
+                  {tab.label} ({tab.count})
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {displayedRows.length === 0 ? (
+            <div className="p-6 text-center text-xs font-mono text-neutral-500 bg-neutral-50 border border-neutral-200 rounded-lg">
+              No scored vehicles match the {tierFilter} filter.
+            </div>
+          ) : (
+            <div className="border border-neutral-200 rounded-lg overflow-hidden">
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs font-mono border-collapse">
+                  <thead>
+                    <tr className="border-b border-neutral-200 bg-[#F9F9F7] text-[10px] text-neutral-600 uppercase tracking-wider">
+                      <th className="py-2.5 px-3 font-semibold align-middle whitespace-nowrap">Asset</th>
+                      <th className="py-2.5 px-3 font-semibold align-middle whitespace-nowrap">Risk %</th>
+                      <th className="py-2.5 px-3 font-semibold align-middle whitespace-nowrap">Tier</th>
+                      <th className="py-2.5 px-3 font-semibold align-middle whitespace-nowrap">Failure Mode</th>
+                      <th className="py-2.5 px-3 font-semibold align-middle text-right whitespace-nowrap">RUL (hrs)</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-neutral-200 bg-white">
+                    {displayedRows.map((asset) => {
+                      const riskColor =
+                        asset.risk_tier === 'CRITICAL'
+                          ? 'text-[#DC2626]'
+                          : asset.risk_tier === 'WARNING'
+                          ? 'text-[#D97706]'
+                          : 'text-[#059669]';
+                      const rulColor = getRulColorClass(asset.risk_tier, asset.estimated_rul_hours, 'light');
+
+                      return (
+                        <tr
+                          key={`${asset.row_index}-${asset.asset_code}`}
+                          title={asset.top_driver}
+                          className="hover:bg-neutral-50 transition-colors"
+                        >
+                          <td className="py-2.5 px-3 align-middle font-bold text-neutral-900 whitespace-nowrap">
+                            {asset.asset_code}
+                          </td>
+                          <td className={`py-2.5 px-3 align-middle font-bold whitespace-nowrap ${riskColor}`}>
+                            {(asset.failure_probability * 100).toFixed(1)}%
+                          </td>
+                          <td className="py-2.5 px-3 align-middle whitespace-nowrap">
+                            <span
+                              className={`inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold border whitespace-nowrap ${
+                                asset.risk_tier === 'CRITICAL'
+                                  ? 'bg-red-100 text-[#DC2626] border-red-200'
+                                  : asset.risk_tier === 'WARNING'
+                                  ? 'bg-amber-100 text-[#D97706] border-amber-200'
+                                  : 'bg-emerald-100 text-[#059669] border-emerald-200'
+                              }`}
+                            >
+                              {asset.risk_tier}
+                            </span>
+                          </td>
+                          <td className="py-2.5 px-3 align-middle whitespace-nowrap">
+                            <span
+                              className={`inline-flex items-center px-2 py-0.5 rounded text-[10px] font-semibold border whitespace-nowrap ${getFailureModeBadgeStyle(
+                                asset.predicted_failure_mode
+                              )}`}
+                            >
+                              {asset.predicted_failure_mode}
+                            </span>
+                          </td>
+                          <td className={`py-2.5 px-3 align-middle text-right font-bold whitespace-nowrap ${rulColor}`}>
+                            {asset.estimated_rul_hours.toFixed(0)}h
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+
+              {filteredRows.length > MAX_DISPLAY_ROWS && (
+                <div className="px-3 py-2 bg-[#F5F5F2] border-t border-neutral-200 text-[11px] font-mono text-neutral-600 text-right">
+                  Showing top {MAX_DISPLAY_ROWS} of {filteredRows.length} rows
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+
+        <div className="flex gap-3 pt-4 border-t border-neutral-200">
+          <button
+            onClick={onClose}
+            className="flex-1 bg-neutral-900 text-white py-2.5 rounded-lg text-xs font-bold hover:bg-neutral-800 transition-colors cursor-pointer"
+          >
+            DONE
+          </button>
+          <button
+            onClick={() => {
+              setResults(null);
+              setFile(null);
+              setTierFilter('ALL');
+            }}
+            className="flex-1 bg-white border border-neutral-300 text-neutral-700 py-2.5 rounded-lg text-xs font-bold hover:bg-neutral-50 transition-colors cursor-pointer"
+          >
+            NEW BATCH
+          </button>
+        </div>
       </div>
-    </div>
-  );
+    );
+  };
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center">
@@ -280,10 +365,10 @@ export const BatchUploadDrawer: React.FC<BatchUploadDrawerProps> = ({ isOpen, on
             </div>
             <div>
               <h2 className="font-bold text-base font-mono tracking-wide">BATCH CSV DIAGNOSTICS</h2>
-              <p className="text-xs text-white/60 font-mono">Upload fleet telemetry CSV → Score all rows → Auto-triage critical alerts</p>
+              <p className="text-xs text-white/60 font-mono">Upload fleet telemetry CSV (up to 50MB) → Score every vehicle</p>
             </div>
           </div>
-          <button onClick={onClose} className="text-white/60 hover:text-white p-1 rounded transition-colors">
+          <button onClick={onClose} className="text-white/60 hover:text-white p-1 rounded transition-colors cursor-pointer">
             <X className="w-5 h-5" />
           </button>
         </div>

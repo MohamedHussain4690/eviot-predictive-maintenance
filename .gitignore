@@ -31,11 +31,14 @@ Thumbs.db
 *.swp
 *.swo
 
-# Database & tracking (keep artifacts and model_metrics.json tracked)
+# Database & tracking (keep artifacts, model_metrics.json, and error_analysis_report.json tracked)
 *.db
+*.sqlite*
 backend/predictive_maint.db
 backend/mlruns/
 mlruns/
+.pytest_cache/
+backend/.pytest_cache/
 
 # Data & raw CSVs (keep .gitkeep)
 backend/data/*.csv

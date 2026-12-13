@@ -165,11 +165,19 @@ def test_predict_batch_csv():
     )
     assert res.status_code == 200
     data = res.json()
-    assert data["totalRows"] == 2
-    assert data["criticalAlerts"] >= 1
-    assert len(data["highRiskAssets"]) >= 1
-    for item in data["highRiskAssets"]:
-        assert item["predicted_failure_mode"] != "Healthy"
+    assert data["total_rows"] == 2
+    assert data["critical_count"] >= 1
+    assert data["healthy_count"] >= 1
+    assert len(data["results"]) == 2
+    assert len(data["alerts"]) >= 1
+
+    critical_row = next(r for r in data["results"] if r["asset_code"] == "EV-FLT-101")
+    healthy_row = next(r for r in data["results"] if r["asset_code"] == "EV-FLT-102")
+    assert critical_row["risk_tier"] == "CRITICAL"
+    assert critical_row["predicted_failure_mode"] != "Healthy"
+    assert critical_row["top_driver"]
+    assert healthy_row["risk_tier"] == "HEALTHY"
+    assert healthy_row["predicted_failure_mode"] == "Nominal — No Fault"
 
 
 def test_simulate_tick_and_telemetry_history():

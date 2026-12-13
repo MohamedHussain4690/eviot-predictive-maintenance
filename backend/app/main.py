@@ -1,11 +1,11 @@
 """
 FastAPI application entrypoint with CORS configuration, lifespan model loading, and database initialization.
 """
-import os
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.config import settings
 from app.db.session import init_db
 from app.api.routes import router
 from app.services.predictor import predictor
@@ -25,15 +25,14 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(
-    title="EVIoT Predictive Maintenance & Equipment Failure Early-Warning Portal",
-    version="1.0.0",
+    title=settings.app_title,
+    version=settings.app_version,
     description="Enterprise-grade commercial EV fleet predictive maintenance API with ML inference, SHAP explainability, and automated ticketing.",
     lifespan=lifespan
 )
 
-# Configure CORS for local Vite development and deployed frontend clients (e.g., Vercel -> Render)
-raw_cors = os.getenv("CORS_ORIGINS", "*").strip()
-cors_origins = [origin.strip() for origin in raw_cors.split(",") if origin.strip()] if raw_cors != "*" else ["*"]
+# Configure CORS for local development and deployed frontend clients (e.g., Vercel -> Render)
+cors_origins = settings.cors_origins_list
 
 app.add_middleware(
     CORSMiddleware,
