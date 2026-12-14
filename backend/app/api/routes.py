@@ -13,6 +13,7 @@ from sqlalchemy.orm import selectinload
 from sqlalchemy import desc
 
 from app.auth import create_access_token, get_current_user, verify_password
+from app.config import settings
 from app.db.session import get_db
 from app.db.models import Asset, TelemetryLog, MaintenanceTicket, User
 from app.schemas.telemetry import (
@@ -21,10 +22,14 @@ from app.schemas.telemetry import (
     TicketUpdate,
     TicketResponse,
     LoginRequest,
+    DemoLoginRequest,
     AuthTokenResponse,
     AuthUserInfo,
+    BatchInspectRowRequest,
+    BatchTicketRequest,
+    RemediationPlan,
 )
-from app.services.predictor import predictor
+from app.services.predictor import predictor, NOMINAL_SENSOR_BASELINES
 from app.services.simulator import simulator
 from ml.features import RAW_FEATURE_COLS, ENGINEERED_FEATURE_COLS
 
@@ -37,6 +42,7 @@ async def health_check():
     return {
         "status": "healthy" if predictor.is_loaded else "degraded",
         "model_loaded": predictor.is_loaded,
+        "demo_auth_enabled": settings.enable_demo_auth,
         "metrics": predictor.metrics
     }
 
@@ -58,6 +64,30 @@ async def login(credentials: LoginRequest, db: AsyncSession = Depends(get_db)):
     )
 
 
+@router.post("/auth/demo-login", response_model=AuthTokenResponse)
+async def demo_login(request: DemoLoginRequest, db: AsyncSession = Depends(get_db)):
+    """Issue a signed bearer token for a seeded demo role when ENABLE_DEMO_AUTH is enabled."""
+    if not settings.enable_demo_auth:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Demo authentication is disabled in this environment",
+        )
+    res = await db.execute(
+        select(User).where(User.role == request.role).order_by(User.email)
+    )
+    user = res.scalars().first()
+    if user is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"No demo account configured for role {request.role}",
+        )
+    token = create_access_token(user.id, user.email, user.role)
+    return AuthTokenResponse(
+        access_token=token,
+        user=AuthUserInfo(id=user.id, email=user.email, role=user.role),
+    )
+
+
 @router.get("/auth/me", response_model=AuthUserInfo)
 async def get_me(current_user: User = Depends(get_current_user)):
     """Return the authenticated user's profile and RBAC role."""
@@ -65,7 +95,10 @@ async def get_me(current_user: User = Depends(get_current_user)):
 
 
 @router.get("/assets", response_model=List[dict])
-async def list_assets(db: AsyncSession = Depends(get_db)):
+async def list_assets(
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
     """List all EV fleet assets ordered by current risk score descending."""
     result = await db.execute(select(Asset).order_by(desc(Asset.current_risk_score)))
     assets = result.scalars().all()
@@ -87,7 +120,12 @@ async def list_assets(db: AsyncSession = Depends(get_db)):
 
 
 @router.get("/assets/{asset_code}/telemetry", response_model=List[dict])
-async def get_asset_telemetry(asset_code: str, limit: int = Query(50, ge=1, le=200), db: AsyncSession = Depends(get_db)):
+async def get_asset_telemetry(
+    asset_code: str,
+    limit: int = Query(50, ge=1, le=200),
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
     """Return latest telemetry logs for a specific asset."""
     asset_res = await db.execute(select(Asset).where(Asset.asset_code == asset_code))
     asset = asset_res.scalar_one_or_none()
@@ -120,7 +158,11 @@ async def get_asset_telemetry(asset_code: str, limit: int = Query(50, ge=1, le=2
 
 
 @router.post("/predict", response_model=PredictionResponse)
-async def predict_telemetry(telemetry: TelemetryInput, db: AsyncSession = Depends(get_db)):
+async def predict_telemetry(
+    telemetry: TelemetryInput,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
     """
     Validate telemetry input, run ML inference + SHAP explainability, persist log,
     update asset state, and auto-create maintenance ticket if failure probability >= 0.70.
@@ -202,89 +244,139 @@ async def predict_telemetry(telemetry: TelemetryInput, db: AsyncSession = Depend
 
 MAX_BATCH_CSV_BYTES = 50 * 1024 * 1024  # 50MB
 
-_DRIVER_LABELS = {
-    "battery_soh_pct": ("Battery SoH", "%"),
-    "battery_soc_pct": ("Battery SoC", "%"),
-    "cell_temp_c": ("Cell Temp", "°C"),
-    "ambient_temp_c": ("Ambient Temp", "°C"),
-    "charge_cycles": ("Charge Cycles", ""),
-    "motor_temp_c": ("Motor Temp", "°C"),
-    "motor_rpm": ("Motor RPM", ""),
-    "motor_torque_nm": ("Motor Torque", " Nm"),
-    "inverter_efficiency_pct": ("Inverter Eff", "%"),
-    "vibration_rms_mms": ("Vibration", " mm/s"),
-    "brake_pad_wear_pct": ("Brake Wear", "%"),
-    "tire_pressure_psi": ("Tire Press", " psi"),
-    "odometer_km": ("Odometer", " km"),
-    "thermal_delta_c": ("Cell Temp Delta", "°C"),
-    "cycle_soh_degradation_ratio": ("Cycle/SoH Ratio", ""),
-    "mechanical_power_kw": ("Mech Power", " kW"),
-    "torque_rpm_stress_index": ("Torque Stress", ""),
-    "wear_velocity_per_1k_km": ("Wear Rate", ""),
-    "vibration_zscore": ("Vibration Z", "σ"),
+
+_COLUMN_ALIAS_GROUPS: dict[str, tuple[str, ...]] = {
+    "battery_soh_pct": ("battery_soh_pct", "soh", "battery_soh", "soh_pct"),
+    "battery_soc_pct": ("battery_soc_pct", "soc", "battery_soc", "soc_pct"),
+    "cell_temp_c": ("cell_temp_c", "battery_temperature", "battery_temp", "cell_temp"),
+    "ambient_temp_c": ("ambient_temp_c", "ambient_temperature", "ambient_temp"),
+    "motor_temp_c": ("motor_temp_c", "motor_temperature", "motor_temp"),
+    "motor_torque_nm": ("motor_torque_nm", "motor_torque", "torque"),
+    "motor_rpm": ("motor_rpm", "rpm"),
+    "vibration_rms_mms": ("vibration_rms_mms", "motor_vibration", "vibration"),
+    "brake_pad_wear_pct": ("brake_pad_wear_pct", "brake_pad_wear", "brake_wear"),
+    "charge_cycles": ("charge_cycles", "cycles"),
+    "tire_pressure_psi": ("tire_pressure_psi", "tire_pressure"),
+    "odometer_km": ("odometer_km", "distance_traveled", "odometer", "mileage_km"),
+    "inverter_efficiency_pct": ("inverter_efficiency_pct", "inverter_efficiency", "inverter_eff"),
+    "asset_code": ("asset_code", "vehicle_id", "van_id", "id", "unit_id"),
+}
+
+_ALIAS_TO_CANONICAL: dict[str, str] = {
+    alias: canonical
+    for canonical, aliases in _COLUMN_ALIAS_GROUPS.items()
+    for alias in aliases
 }
 
 
-def _format_batch_driver(feat_name: str, val: float, is_risky: bool) -> str:
-    label, unit = _DRIVER_LABELS.get(feat_name, (feat_name.replace("_", " "), ""))
-    arrow = "▲" if is_risky else "▼"
-    return f"{arrow} {label} ({val:.1f}{unit})"
+def _normalize_batch_columns(df: pd.DataFrame) -> pd.DataFrame:
+    """Map case-insensitive CSV aliases to canonical schema columns without duplicates."""
+    rename_map: dict[str, str] = {}
+    claimed_canonical: set[str] = set()
+
+    # Preserve exact canonical names first so secondary aliases don't collide
+    for col in df.columns:
+        normalized_key = str(col).strip().lower().replace(" ", "_").replace("-", "_")
+        if normalized_key in _COLUMN_ALIAS_GROUPS and normalized_key not in claimed_canonical:
+            rename_map[col] = normalized_key
+            claimed_canonical.add(normalized_key)
+
+    for col in df.columns:
+        if col in rename_map:
+            continue
+        normalized_key = str(col).strip().lower().replace(" ", "_").replace("-", "_")
+        canonical = _ALIAS_TO_CANONICAL.get(normalized_key)
+        if canonical and canonical not in claimed_canonical:
+            rename_map[col] = canonical
+            claimed_canonical.add(canonical)
+
+    return df.rename(columns=rename_map)
 
 
 def _score_batch_csv_sync(contents: bytes) -> dict:
-    """CPU-bound CSV parsing, schema validation, batch ML scoring, and SHAP driver extraction."""
+    """CPU-bound CSV parsing, schema-resilient column aliasing & imputation, batch ML scoring, and SHAP extraction."""
     try:
         df = pd.read_csv(io.BytesIO(contents))
     except Exception as e:
         raise HTTPException(status_code=400, detail=f"Invalid CSV file: {e}")
 
-    column_mapping = {
-        'Timestamp': 'timestamp',
-        'SoH': 'battery_soh_pct',
-        'SoC': 'battery_soc_pct',
-        'Battery_Temperature': 'cell_temp_c',
-        'Ambient_Temperature': 'ambient_temp_c',
-        'Charge_Cycles': 'charge_cycles',
-        'Motor_Temperature': 'motor_temp_c',
-        'Motor_RPM': 'motor_rpm',
-        'Motor_Torque': 'motor_torque_nm',
-        'Motor_Vibration': 'vibration_rms_mms',
-        'Brake_Pad_Wear': 'brake_pad_wear_pct',
-        'Tire_Pressure': 'tire_pressure_psi',
-        'Distance_Traveled': 'odometer_km'
-    }
-    df = df.rename(columns=column_mapping)
-
     total_rows = len(df)
     if total_rows == 0:
         raise HTTPException(status_code=400, detail="CSV file is empty")
 
-    # Require all core telemetry columns (only inverter_efficiency_pct may be derived from battery_soh_pct)
-    required_cols = [c for c in RAW_FEATURE_COLS if c != 'inverter_efficiency_pct']
-    missing_cols = [c for c in required_cols if c not in df.columns]
-    if missing_cols:
+    df = _normalize_batch_columns(df)
+
+    recognized_features = [col for col in RAW_FEATURE_COLS if col in df.columns]
+    if not recognized_features:
         raise HTTPException(
             status_code=422,
-            detail=f"Missing required CSV sensor columns: {', '.join(missing_cols)}"
+            detail="CSV contains zero recognizable EV telemetry columns.",
         )
 
-    # Normalize 0-1 decimal percentages to 0-100 if Kaggle-scaled
-    for pct_col in ('battery_soh_pct', 'battery_soc_pct', 'brake_pad_wear_pct'):
-        numeric_col = pd.to_numeric(df[pct_col], errors='coerce')
-        if numeric_col.isna().any():
-            raise HTTPException(status_code=422, detail=f"Invalid or missing numeric values in column '{pct_col}'")
-        if numeric_col.max() <= 1.0:
-            numeric_col = numeric_col * 100.0
-        df[pct_col] = numeric_col
+    imputed_columns: list[str] = []
 
-    if 'inverter_efficiency_pct' not in df.columns:
-        df['inverter_efficiency_pct'] = 95.0 - (100.0 - df['battery_soh_pct']) * 0.3
+    # 1. Normalize present 0-1 decimal percentage columns to 0-100 before baseline imputation
+    for pct_col in ("battery_soh_pct", "battery_soc_pct", "brake_pad_wear_pct"):
+        if pct_col in df.columns:
+            numeric_col = pd.to_numeric(df[pct_col], errors="coerce")
+            if numeric_col.notna().any():
+                if float(numeric_col.max()) <= 1.0:
+                    numeric_col = numeric_col * 100.0
+                if numeric_col.isna().any():
+                    numeric_col = numeric_col.fillna(NOMINAL_SENSOR_BASELINES[pct_col])
+                    imputed_columns.append(pct_col)
+                df[pct_col] = numeric_col
+            else:
+                df[pct_col] = NOMINAL_SENSOR_BASELINES[pct_col]
+                imputed_columns.append(pct_col)
+        else:
+            df[pct_col] = NOMINAL_SENSOR_BASELINES[pct_col]
+            imputed_columns.append(pct_col)
 
+    # 2. Impute all remaining primary/secondary sensor columns with nominal operating baselines
     for col in RAW_FEATURE_COLS:
-        numeric_col = pd.to_numeric(df[col], errors='coerce')
-        if numeric_col.isna().any():
-            raise HTTPException(status_code=422, detail=f"Invalid or missing numeric values in column '{col}'")
-        df[col] = numeric_col
+        if col in ("battery_soh_pct", "battery_soc_pct", "brake_pad_wear_pct", "inverter_efficiency_pct"):
+            continue
+        if col in df.columns:
+            numeric_col = pd.to_numeric(df[col], errors="coerce")
+            if numeric_col.notna().any():
+                if numeric_col.isna().any():
+                    numeric_col = numeric_col.fillna(NOMINAL_SENSOR_BASELINES[col])
+                    imputed_columns.append(col)
+                df[col] = numeric_col
+            else:
+                df[col] = NOMINAL_SENSOR_BASELINES[col]
+                imputed_columns.append(col)
+        else:
+            df[col] = NOMINAL_SENSOR_BASELINES[col]
+            imputed_columns.append(col)
+
+    # 3. Derive or baseline-fill inverter_efficiency_pct using available SoH and motor heat
+    if "inverter_efficiency_pct" in df.columns:
+        numeric_inv = pd.to_numeric(df["inverter_efficiency_pct"], errors="coerce")
+        if numeric_inv.notna().any():
+            if numeric_inv.isna().any():
+                numeric_inv = numeric_inv.fillna(NOMINAL_SENSOR_BASELINES["inverter_efficiency_pct"])
+                imputed_columns.append("inverter_efficiency_pct")
+            df["inverter_efficiency_pct"] = numeric_inv
+        else:
+            df["inverter_efficiency_pct"] = np.clip(
+                94.5
+                - np.maximum(0.0, 92.0 - df["battery_soh_pct"]) * 0.25
+                - np.maximum(0.0, df["motor_temp_c"] - 60.0) * 0.15,
+                75.0,
+                96.5,
+            )
+            imputed_columns.append("inverter_efficiency_pct")
+    else:
+        df["inverter_efficiency_pct"] = np.clip(
+            94.5
+            - np.maximum(0.0, 92.0 - df["battery_soh_pct"]) * 0.25
+            - np.maximum(0.0, df["motor_temp_c"] - 60.0) * 0.15,
+            75.0,
+            96.5,
+        )
+        imputed_columns.append("inverter_efficiency_pct")
 
     X_batch = df[RAW_FEATURE_COLS]
 
@@ -302,52 +394,54 @@ def _score_batch_csv_sync(contents: bytes) -> dict:
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Batch inference failed: {e}")
 
-    # Compute primary SHAP driver per row in vectorized fashion for <= 500 rows; fast physical heuristic for larger CSVs
-    top_drivers: list[str] = []
-    batch_shap_computed = False
-    if total_rows <= 500 and predictor.failure_clf is not None and predictor.explainer is not None:
+    # Compute top 4 SHAP drivers via TreeExplainer for all rows when <= 500, or top 200 highest-risk/flagged rows for massive CSVs
+    shap_drivers_by_idx: dict[int, list[dict]] = {}
+    if predictor.failure_clf is not None and predictor.explainer is not None:
         try:
+            target_indices = (
+                list(range(total_rows))
+                if total_rows <= 500
+                else [int(i) for i in np.argsort(probs)[::-1][:200]]
+            )
+            X_subset = X_batch.iloc[target_indices]
             preprocessor = predictor.failure_clf.named_steps.get('preprocessor')
             physics_transformer = preprocessor.named_steps.get('physics') if preprocessor else None
-            full_df = physics_transformer.transform(X_batch) if physics_transformer is not None else X_batch
-            transformed_x = preprocessor.transform(X_batch) if preprocessor is not None else X_batch.values
+            full_df = physics_transformer.transform(X_subset) if physics_transformer is not None else X_subset
+            transformed_x = preprocessor.transform(X_subset) if preprocessor is not None else X_subset.values
             shap_values = predictor.explainer.shap_values(transformed_x)
-            if isinstance(shap_values, list):
-                shap_matrix = shap_values[1]
-            else:
-                shap_matrix = shap_values
+            shap_matrix = shap_values[1] if isinstance(shap_values, list) else shap_values
             feature_names = RAW_FEATURE_COLS + ENGINEERED_FEATURE_COLS
-            for idx in range(total_rows):
-                row_shap = shap_matrix[idx]
-                top_idx = int(np.argmax(np.abs(row_shap[:len(feature_names)])))
-                feat = feature_names[top_idx]
-                val = float(full_df.iloc[idx][feat]) if feat in full_df.columns else float(transformed_x[idx][top_idx])
-                top_drivers.append(_format_batch_driver(feat, val, float(row_shap[top_idx]) > 0))
-            batch_shap_computed = True
-        except Exception:
-            top_drivers = []
 
-    if not batch_shap_computed:
-        for idx in range(total_rows):
-            row = X_batch.iloc[idx]
-            temp = float(row['cell_temp_c'])
-            soh = float(row['battery_soh_pct'])
-            vib = float(row['vibration_rms_mms'])
-            if temp >= 55.0:
-                top_drivers.append(_format_batch_driver("cell_temp_c", temp, True))
-            elif soh <= 75.0:
-                top_drivers.append(_format_batch_driver("battery_soh_pct", soh, True))
-            elif vib >= 5.0:
-                top_drivers.append(_format_batch_driver("vibration_rms_mms", vib, True))
-            else:
-                top_drivers.append(_format_batch_driver("battery_soh_pct", soh, False))
+            for pos, orig_idx in enumerate(target_indices):
+                row_shap = shap_matrix[pos]
+                impacts = []
+                for feat_pos, feat_name in enumerate(feature_names[:len(row_shap)]):
+                    val = (
+                        float(full_df.iloc[pos][feat_name])
+                        if feat_name in full_df.columns
+                        else float(transformed_x[pos][feat_pos])
+                    )
+                    imp = float(row_shap[feat_pos])
+                    impacts.append((feat_name, val, abs(imp), imp))
+                impacts.sort(key=lambda x: x[2], reverse=True)
+                shap_drivers_by_idx[orig_idx] = [
+                    {
+                        "feature": feat_name,
+                        "value": round(val, 2),
+                        "impact": round(abs(imp), 3),
+                        "direction": "increases_risk" if imp > 0 else "decreases_risk",
+                    }
+                    for feat_name, val, _, imp in impacts[:4]
+                ]
+        except Exception:
+            shap_drivers_by_idx = {}
 
     critical_count = int(np.sum(probs >= 0.70))
     warning_count = int(np.sum((probs >= 0.40) & (probs < 0.70)))
     healthy_count = total_rows - critical_count - warning_count
     avg_rul = float(np.mean(ruls))
 
-    all_results = []
+    vehicles = []
     for idx in range(total_rows):
         prob = float(probs[idx])
         raw_row = df.iloc[idx]
@@ -357,7 +451,7 @@ def _score_batch_csv_sync(contents: bytes) -> dict:
         asset_code = (
             str(raw_code).strip()
             if raw_code is not None and not pd.isna(raw_code) and str(raw_code).strip() != ""
-            else f"ROW-{idx + 1:03d}"
+            else f"ROW-{idx + 1:04d}"
         )
 
         if prob >= 0.70:
@@ -383,18 +477,27 @@ def _score_batch_csv_sync(contents: bytes) -> dict:
                 else:
                     mode_val = "Battery"
 
-        all_results.append({
+        vehicles.append({
             "row_index": idx + 1,
             "asset_code": asset_code,
             "failure_probability": round(prob, 4),
             "risk_tier": tier,
             "predicted_failure_mode": mode_val,
             "estimated_rul_hours": round(float(ruls[idx]), 1),
-            "top_driver": top_drivers[idx]
+            "telemetry": {
+                "battery_soh_pct": round(float(raw_row["battery_soh_pct"]), 1),
+                "battery_soc_pct": round(float(raw_row["battery_soc_pct"]), 1),
+                "cell_temp_c": round(float(raw_row["cell_temp_c"]), 1),
+                "motor_temp_c": round(float(raw_row["motor_temp_c"]), 1),
+                "vibration_rms_mms": round(float(raw_row["vibration_rms_mms"]), 2),
+                "brake_pad_wear_pct": round(float(raw_row["brake_pad_wear_pct"]), 1),
+                "motor_torque_nm": round(float(raw_row["motor_torque_nm"]), 1),
+                "odometer_km": round(float(raw_row["odometer_km"]), 1),
+            },
+            "shap_drivers": shap_drivers_by_idx.get(idx, []),
         })
 
-    all_results.sort(key=lambda x: x["failure_probability"], reverse=True)
-    alerts = [r for r in all_results if r["failure_probability"] >= 0.40]
+    vehicles.sort(key=lambda x: x["failure_probability"], reverse=True)
 
     return {
         "total_rows": total_rows,
@@ -402,19 +505,17 @@ def _score_batch_csv_sync(contents: bytes) -> dict:
         "warning_count": warning_count,
         "healthy_count": healthy_count,
         "avg_rul_hours": round(avg_rul, 1),
-        "results": all_results,
-        "alerts": alerts,
-        "totalRows": total_rows,
-        "criticalAlerts": critical_count,
-        "warningCount": warning_count,
-        "healthyCount": healthy_count,
-        "avgFleetRul": round(avg_rul, 1),
-        "highRiskAssets": alerts[:25],
+        "imputed_columns": imputed_columns,
+        "vehicles": vehicles,
     }
 
 
 @router.post("/predict/batch")
-async def predict_batch(file: UploadFile = File(...), db: AsyncSession = Depends(get_db)):
+async def predict_batch(
+    file: UploadFile = File(...),
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
     """Accept a CSV upload (up to 50MB), validate required columns, and score all rows off the event loop."""
     try:
         contents = await file.read()
@@ -427,8 +528,252 @@ async def predict_batch(file: UploadFile = File(...), db: AsyncSession = Depends
     return await asyncio.to_thread(_score_batch_csv_sync, contents)
 
 
+@router.post("/predict/inspect-row")
+async def inspect_batch_row(
+    payload: BatchInspectRowRequest,
+    current_user: User = Depends(get_current_user),
+):
+    """Compute top-4 TreeExplainer SHAP risk drivers on demand for a selected batch CSV vehicle."""
+    drivers = await asyncio.to_thread(predictor.inspect_row_shap, payload.model_dump(), 4)
+    return {
+        "asset_code": payload.asset_code,
+        "shap_drivers": [d.model_dump() for d in drivers],
+    }
+
+
+def get_remediation_plan(failure_mode: str, shap_summary: str | None = None) -> RemediationPlan:
+    """Map predicted failure mode and top SHAP root causes into an actionable repair playbook."""
+    mode = (failure_mode or "").lower()
+    drivers = (shap_summary or "").lower()
+
+    has_brake = "brake_pad_wear" in drivers or "wear_velocity" in drivers or "brake" in mode
+    has_vibration = "vibration" in drivers
+    has_motor_heat = "motor_temp" in drivers or "torque" in drivers or "rpm" in drivers
+    has_cell_heat = "cell_temp" in drivers or "thermal_delta" in drivers
+    has_inverter = "inverter_efficiency" in drivers
+
+    if "thermal" in mode or (has_cell_heat and "battery" not in mode and "drivetrain" not in mode):
+        parts = ["Dielectric Coolant Pack", "Thermal Manifold Valve"]
+        parts.append("Motor Stator Coolant Pump" if has_motor_heat else "Cell NTC Sensor Harness")
+        steps = [
+            "Isolate HV bus, pressure-test glycol coolant loop, and check manifold valve actuation.",
+            (
+                "Flush stator cooling jacket and verify motor thermistor calibration under no-load spin."
+                if has_motor_heat
+                else "Inspect battery plate thermal pads for delamination and replace faulty cell NTC harness."
+            ),
+            "Refill dielectric coolant, bleed air pockets, and confirm cell delta < 5°C at 30kW load.",
+        ]
+        return RemediationPlan(
+            title="Thermal Management & Coolant Loop Service",
+            estimated_service_mins=60 if not has_motor_heat else 90,
+            required_parts=parts,
+            steps=steps,
+        )
+
+    if "drivetrain" in mode or has_brake or has_vibration:
+        if has_brake:
+            return RemediationPlan(
+                title="Traction Motor Bearing & Brake Assembly Overhaul",
+                estimated_service_mins=75,
+                required_parts=[
+                    "Heavy-Duty Regenerative Brake Pad Kit",
+                    "Ventilated Rotor Disc Pair",
+                    "Drive Axle Bearing Seal",
+                ],
+                steps=[
+                    "Lift vehicle, remove caliper assemblies, and replace worn brake pads and scored rotors.",
+                    "Inspect drive shaft bearings and rotor runout; torque hub fasteners to OEM spec.",
+                    "Bed brake pads, clear regen-blending faults, and verify vibration RMS < 1.8 mm/s.",
+                ],
+            )
+        return RemediationPlan(
+            title="Traction Motor Bearing & Drivetrain Alignment Service",
+            estimated_service_mins=120,
+            required_parts=[
+                "Ceramic Traction Bearing Kit",
+                "Shaft Spline Coupling Sleeve",
+                "Inverter Phase Bus Seal",
+            ],
+            steps=[
+                "Lock out HV traction inverter and inspect motor output shaft radial play and bearing noise.",
+                "Replace worn traction bearings, re-shim gearbox housing, and check laser shaft alignment.",
+                "Run 5-minute dynamometer sweep to confirm RMS vibration < 1.8 mm/s and motor temp < 60°C.",
+            ],
+        )
+
+    # Default / Battery subsystem playbook
+    parts = ["HV Cell Balancing Module", "BMS Busbar Contact Kit"]
+    parts.append("Inverter DC-Link Capacitor Module" if has_inverter else "Thermal Interface Pad Set")
+    steps = [
+        "Perform HV safety lockout, read BMS cell-voltage spread, and isolate weak module groups.",
+        (
+            "Service inverter DC-link contacts and clean corroded HV busbar terminals."
+            if has_inverter
+            else "Run active cell balancing cycle and replace high-resistance BMS interconnect harness."
+        ),
+        "Reset BMS state-of-health counters and verify pack resistance & OCV stability under charge.",
+    ]
+    return RemediationPlan(
+        title="HV Battery Cell Balancing & Module Inspection",
+        estimated_service_mins=90,
+        required_parts=parts,
+        steps=steps,
+    )
+
+
+def _serialize_ticket(ticket: MaintenanceTicket, asset_code: str | None = None) -> TicketResponse:
+    """Build a TicketResponse enriched with a prescriptive RemediationPlan."""
+    resolved_code = asset_code if asset_code is not None else (ticket.asset.asset_code if ticket.asset else None)
+    return TicketResponse(
+        id=ticket.id,
+        asset_id=ticket.asset_id,
+        asset_code=resolved_code,
+        severity=ticket.severity,
+        predicted_failure_mode=ticket.predicted_failure_mode,
+        shap_summary=ticket.shap_summary,
+        assigned_to=ticket.assigned_to,
+        status=ticket.status,
+        resolution_notes=ticket.resolution_notes,
+        remediation_plan=get_remediation_plan(ticket.predicted_failure_mode, ticket.shap_summary),
+        created_at=ticket.created_at,
+    )
+
+
+def _status_from_risk(failure_probability: float) -> str:
+    """Map continuous risk score to canonical lowercase asset status."""
+    if failure_probability >= 0.70:
+        return "critical"
+    if failure_probability >= 0.40:
+        return "warning"
+    return "healthy"
+
+
+@router.post("/fleet/promote-batch-vehicle")
+@router.post("/tickets/from-batch")
+async def promote_batch_vehicle(
+    payload: BatchTicketRequest,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Promote a selected batch CSV vehicle to the live dashboard:
+    1. Upsert Asset in Fleet Telemetry Matrix
+    2. Insert TelemetryLog record so Telemetry Waveform Chart renders immediately
+    3. Create P1 (>= 0.70) or P2 (0.40-0.69) MaintenanceTicket if flagged and no open ticket exists
+    """
+    status_val = _status_from_risk(payload.failure_probability)
+    tier_val = status_val.upper()
+    mode_label = (
+        payload.predicted_failure_mode
+        if tier_val != "HEALTHY"
+        else "Nominal — No Fault"
+    )
+    tel = payload.telemetry
+
+    # Step 1: Upsert Asset
+    asset_res = await db.execute(select(Asset).where(Asset.asset_code == payload.asset_code))
+    asset = asset_res.scalar_one_or_none()
+    if not asset:
+        asset = Asset(
+            asset_code=payload.asset_code,
+            model_type="External Fleet EV",
+            odometer_km=tel.odometer_km,
+            current_risk_score=payload.failure_probability,
+            status=status_val,
+            predicted_failure_mode=mode_label,
+            estimated_rul_hours=payload.estimated_rul_hours,
+        )
+        db.add(asset)
+        await db.flush()
+    else:
+        asset.current_risk_score = payload.failure_probability
+        asset.status = status_val
+        asset.predicted_failure_mode = mode_label
+        asset.estimated_rul_hours = payload.estimated_rul_hours
+        asset.odometer_km = max(asset.odometer_km, tel.odometer_km)
+
+    # Step 2: Insert TelemetryLog for the Telemetry Waveform Chart
+    drivers_json = (
+        [d.model_dump() for d in payload.shap_drivers]
+        if payload.shap_drivers
+        else None
+    )
+    telemetry_log = TelemetryLog(
+        asset_id=asset.id,
+        battery_soh_pct=tel.battery_soh_pct,
+        cell_temp_c=tel.cell_temp_c,
+        motor_temp_c=tel.motor_temp_c,
+        vibration_rms_mms=tel.vibration_rms_mms,
+        motor_torque_nm=tel.motor_torque_nm,
+        failure_prob=payload.failure_probability,
+        shap_drivers=drivers_json,
+    )
+    db.add(telemetry_log)
+
+    # Step 3: Create P1/P2 MaintenanceTicket if risk >= 0.40 and no active ticket exists
+    ticket_obj: MaintenanceTicket | None = None
+    ticket_created = False
+    if payload.failure_probability >= 0.40:
+        existing_ticket_res = await db.execute(
+            select(MaintenanceTicket)
+            .where(MaintenanceTicket.asset_id == asset.id)
+            .where(MaintenanceTicket.status.in_(["open", "in_progress"]))
+        )
+        existing_ticket = existing_ticket_res.scalar_one_or_none()
+        if existing_ticket is not None:
+            ticket_obj = existing_ticket
+        else:
+            ticket_mode = payload.predicted_failure_mode
+            if ticket_mode in ("Healthy", "Nominal — No Fault", ""):
+                ticket_mode = "Battery"
+            severity = "P1" if payload.failure_probability >= 0.70 else "P2"
+            ticket_obj = MaintenanceTicket(
+                asset_id=asset.id,
+                severity=severity,
+                predicted_failure_mode=ticket_mode,
+                shap_summary=payload.shap_summary,
+                status="open",
+            )
+            db.add(ticket_obj)
+            ticket_created = True
+
+    await db.commit()
+    await db.refresh(asset)
+    if ticket_obj is not None:
+        await db.refresh(ticket_obj)
+
+    asset_payload = {
+        "id": asset.id,
+        "asset_code": asset.asset_code,
+        "model_type": asset.model_type,
+        "odometer_km": asset.odometer_km,
+        "current_risk_score": asset.current_risk_score,
+        "status": asset.status,
+        "predicted_failure_mode": asset.predicted_failure_mode,
+        "estimated_rul_hours": asset.estimated_rul_hours,
+        "updated_at": asset.updated_at.isoformat() if asset.updated_at else None,
+    }
+    ticket_payload = (
+        _serialize_ticket(ticket_obj, asset.asset_code).model_dump()
+        if ticket_obj is not None
+        else None
+    )
+
+    return {
+        "asset": asset_payload,
+        "ticket_created": ticket_created,
+        "ticket": ticket_payload,
+    }
+
+
 @router.post("/simulate/tick")
-async def simulate_tick(asset_code: str = None, force_warning: bool = False, db: AsyncSession = Depends(get_db)):
+async def simulate_tick(
+    asset_code: str = None,
+    force_warning: bool = False,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
     """Generate 1 live telemetry step across the fleet and score it via prediction pipeline."""
     target_code = asset_code or simulator.pick_asset_code()
     asset_res = await db.execute(select(Asset).where(Asset.asset_code == target_code))
@@ -441,7 +786,7 @@ async def simulate_tick(asset_code: str = None, force_warning: bool = False, db:
         force_warning=force_warning,
         current_odometer_km=current_odometer,
     )
-    prediction = await predict_telemetry(telemetry, db)
+    prediction = await predict_telemetry(telemetry, current_user=current_user, db=db)
     return {
         "telemetry_simulated": telemetry.model_dump(),
         "prediction": prediction.model_dump()
@@ -449,7 +794,10 @@ async def simulate_tick(asset_code: str = None, force_warning: bool = False, db:
 
 
 @router.get("/users", response_model=List[dict])
-async def list_users(db: AsyncSession = Depends(get_db)):
+async def list_users(
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
     """List RBAC users available for maintenance ticket assignment."""
     result = await db.execute(select(User).order_by(User.email))
     users = result.scalars().all()
@@ -457,7 +805,11 @@ async def list_users(db: AsyncSession = Depends(get_db)):
 
 
 @router.get("/tickets", response_model=List[TicketResponse])
-async def list_tickets(status_filter: str = None, db: AsyncSession = Depends(get_db)):
+async def list_tickets(
+    status_filter: str = None,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
     """List maintenance tickets with optional status filter."""
     query = (
         select(MaintenanceTicket)
@@ -470,21 +822,7 @@ async def list_tickets(status_filter: str = None, db: AsyncSession = Depends(get
     result = await db.execute(query)
     tickets = result.scalars().all()
 
-    return [
-        TicketResponse(
-            id=t.id,
-            asset_id=t.asset_id,
-            asset_code=t.asset.asset_code if t.asset else None,
-            severity=t.severity,
-            predicted_failure_mode=t.predicted_failure_mode,
-            shap_summary=t.shap_summary,
-            assigned_to=t.assigned_to,
-            status=t.status,
-            resolution_notes=t.resolution_notes,
-            created_at=t.created_at
-        )
-        for t in tickets
-    ]
+    return [_serialize_ticket(t) for t in tickets]
 
 
 @router.patch("/tickets/{ticket_id}", response_model=TicketResponse)
@@ -494,7 +832,7 @@ async def update_ticket(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """Server-enforced RBAC ticket update endpoint (supervisor assignment, technician/supervisor status updates)."""
+    """Server-enforced RBAC ticket update endpoint with closed-loop vehicle recovery on resolve."""
     if update.assigned_to is not None and current_user.role != "supervisor":
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -511,6 +849,7 @@ async def update_ticket(
     if not ticket:
         raise HTTPException(status_code=404, detail="Maintenance ticket not found")
 
+    previous_status = ticket.status
     if update.status is not None:
         ticket.status = update.status
     if update.assigned_to is not None:
@@ -526,21 +865,70 @@ async def update_ticket(
             if not user:
                 raise HTTPException(status_code=404, detail=f"User {update.assigned_to} not found")
             ticket.assigned_to = user.id
-    if update.resolution_notes is not None:
-        ticket.resolution_notes = update.resolution_notes
+
+    plan = get_remediation_plan(ticket.predicted_failure_mode, ticket.shap_summary)
+
+    if update.resolution_notes is not None and update.resolution_notes.strip():
+        ticket.resolution_notes = update.resolution_notes.strip()
+
+    # Closed-loop recovery: apply post-repair nominal telemetry when transitioning to resolved
+    if update.status == "resolved" and previous_status != "resolved":
+        if not ticket.resolution_notes or not ticket.resolution_notes.strip():
+            ticket.resolution_notes = f"Completed {plan.title} — post-repair telemetry verified nominal."
+
+        asset = ticket.asset
+        if asset is not None:
+            latest_log_res = await db.execute(
+                select(TelemetryLog)
+                .where(TelemetryLog.asset_id == asset.id)
+                .order_by(desc(TelemetryLog.recorded_at))
+                .limit(1)
+            )
+            latest_log = latest_log_res.scalar_one_or_none()
+            current_soh = latest_log.battery_soh_pct if latest_log else 91.0
+            restored_soh = max(float(current_soh), 91.0)
+
+            post_repair_input = TelemetryInput(
+                asset_code=asset.asset_code,
+                battery_soh_pct=round(restored_soh, 1),
+                battery_soc_pct=82.0,
+                cell_temp_c=28.0,
+                ambient_temp_c=22.0,
+                charge_cycles=180,
+                motor_temp_c=52.0,
+                motor_rpm=2200.0,
+                motor_torque_nm=140.0,
+                inverter_efficiency_pct=95.0,
+                vibration_rms_mms=1.4,
+                brake_pad_wear_pct=15.0,
+                tire_pressure_psi=35.0,
+                odometer_km=float(asset.odometer_km),
+            )
+            post_pred = await asyncio.to_thread(predictor.predict, post_repair_input)
+            recovered_status = _status_from_risk(post_pred.failure_probability)
+
+            asset.current_risk_score = post_pred.failure_probability
+            asset.status = recovered_status
+            asset.predicted_failure_mode = (
+                "Nominal — No Fault"
+                if post_pred.risk_tier == "HEALTHY"
+                else post_pred.predicted_failure_mode
+            )
+            asset.estimated_rul_hours = post_pred.estimated_rul_hours
+
+            repair_log = TelemetryLog(
+                asset_id=asset.id,
+                battery_soh_pct=post_repair_input.battery_soh_pct,
+                cell_temp_c=post_repair_input.cell_temp_c,
+                motor_temp_c=post_repair_input.motor_temp_c,
+                vibration_rms_mms=post_repair_input.vibration_rms_mms,
+                motor_torque_nm=post_repair_input.motor_torque_nm,
+                failure_prob=post_pred.failure_probability,
+                shap_drivers=[d.model_dump() for d in post_pred.top_shap_drivers],
+            )
+            db.add(repair_log)
 
     await db.commit()
     await db.refresh(ticket)
 
-    return TicketResponse(
-        id=ticket.id,
-        asset_id=ticket.asset_id,
-        asset_code=ticket.asset.asset_code if ticket.asset else None,
-        severity=ticket.severity,
-        predicted_failure_mode=ticket.predicted_failure_mode,
-        shap_summary=ticket.shap_summary,
-        assigned_to=ticket.assigned_to,
-        status=ticket.status,
-        resolution_notes=ticket.resolution_notes,
-        created_at=ticket.created_at
-    )
+    return _serialize_ticket(ticket)

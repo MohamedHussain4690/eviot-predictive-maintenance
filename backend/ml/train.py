@@ -29,7 +29,6 @@ from sklearn.metrics import (
     mean_absolute_error,
     mean_squared_error
 )
-from sklearn.model_selection import train_test_split, GroupShuffleSplit
 from sklearn.pipeline import Pipeline
 
 # Try importing XGBoost and LightGBM (optional dependencies)
@@ -47,7 +46,7 @@ except ImportError:
     LIGHTGBM_AVAILABLE = False
     warnings.warn("LightGBM not available, using RandomForestRegressor for RUL")
 
-from ml.data_generator import load_or_generate_data
+from ml.data_generator import load_and_split_data
 from ml.features import build_preprocessor, RAW_FEATURE_COLS
 
 
@@ -63,49 +62,16 @@ def main():
     mlflow.set_tracking_uri("file:./mlruns")
     mlflow.set_experiment("EVIoT-Predictive-Maintenance-2026")
 
-    print("Loading data...")
-    df = load_or_generate_data()
-
-    # Sample to 30k rows if dataset is too large (for fast CPU training)
-    if len(df) > 30000:
-        print(f"Sampling 30,000 rows from {len(df)} (stratified on failure_within_48h)")
-        # Stratified sampling preserving all columns
-        df, _ = train_test_split(
-            df,
-            test_size=(len(df) - 30000) / len(df),
-            random_state=42,
-            stratify=df['failure_within_48h']
-        )
-        df = df.reset_index(drop=True)
+    print("Loading and splitting data (vehicle-grouped)...")
+    (
+        X_train, X_test,
+        y_failure_train, y_failure_test,
+        y_mode_train, y_mode_test,
+        y_rul_train, y_rul_test,
+        df,
+    ) = load_and_split_data(RAW_FEATURE_COLS)
 
     print(f"Dataset: {len(df)} rows, {df['failure_within_48h'].mean():.1%} failure rate")
-
-    # Extract features and targets
-    X = df[RAW_FEATURE_COLS]
-    y_failure = df['failure_within_48h']
-    y_mode = df['failure_mode']
-    y_rul = df['rul_hours']
-    groups = df['asset_code'] if 'asset_code' in df.columns else None
-
-    # LEAK-FREE GROUPED SPLIT: Split by vehicle asset_code BEFORE fitting any transformers
-    if groups is not None and groups.nunique() >= 5:
-        splitter = GroupShuffleSplit(n_splits=1, test_size=0.2, random_state=42)
-        train_idx, test_idx = next(splitter.split(X, y_failure, groups=groups))
-        X_train, X_test = X.iloc[train_idx], X.iloc[test_idx]
-        y_failure_train, y_failure_test = y_failure.iloc[train_idx], y_failure.iloc[test_idx]
-        y_mode_train, y_mode_test = y_mode.iloc[train_idx], y_mode.iloc[test_idx]
-        y_rul_train, y_rul_test = y_rul.iloc[train_idx], y_rul.iloc[test_idx]
-    else:
-        X_train, X_test, y_failure_train, y_failure_test = train_test_split(
-            X, y_failure, test_size=0.2, random_state=42, stratify=y_failure
-        )
-        _, _, y_mode_train, y_mode_test = train_test_split(
-            X, y_mode, test_size=0.2, random_state=42, stratify=y_failure
-        )
-        _, _, y_rul_train, y_rul_test = train_test_split(
-            X, y_rul, test_size=0.2, random_state=42, stratify=y_failure
-        )
-
     print(f"Train: {len(X_train)} | Test: {len(X_test)}")
 
     # -----------------------------

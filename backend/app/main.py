@@ -6,7 +6,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import settings
-from app.db.session import init_db
+from app.db.session import init_db, engine
 from app.api.routes import router
 from app.services.predictor import predictor
 
@@ -21,7 +21,8 @@ async def lifespan(app: FastAPI):
     predictor.load_artifacts()
 
     yield
-    print("[Shutdown] Cleaning up application resources.")
+    print("[Shutdown] Disposing database engine and cleaning up resources.")
+    await engine.dispose()
 
 
 app = FastAPI(

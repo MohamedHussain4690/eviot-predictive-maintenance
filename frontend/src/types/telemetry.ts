@@ -62,6 +62,13 @@ export interface PredictionResponse {
   inference_ms: number;
 }
 
+export interface RemediationPlan {
+  title: string;
+  estimated_service_mins: number;
+  required_parts: string[];
+  steps: string[];
+}
+
 export interface MaintenanceTicket {
   id: string;
   asset_id: string;
@@ -72,6 +79,7 @@ export interface MaintenanceTicket {
   assigned_to: string | null;
   status: 'open' | 'in_progress' | 'resolved';
   resolution_notes: string | null;
+  remediation_plan?: RemediationPlan | null;
   created_at: string;
 }
 
@@ -81,6 +89,23 @@ export interface UserAccount {
   role: 'supervisor' | 'technician' | string;
 }
 
+export interface BatchTelemetrySnapshot {
+  battery_soh_pct: number;
+  battery_soc_pct: number;
+  cell_temp_c: number;
+  motor_temp_c: number;
+  vibration_rms_mms: number;
+  brake_pad_wear_pct: number;
+  motor_torque_nm?: number;
+  odometer_km: number;
+}
+
+export interface PromoteBatchResponse {
+  asset: Asset;
+  ticket_created: boolean;
+  ticket: MaintenanceTicket | null;
+}
+
 export interface BatchPredictionItem {
   row_index: number;
   asset_code: string;
@@ -88,7 +113,8 @@ export interface BatchPredictionItem {
   risk_tier: 'CRITICAL' | 'WARNING' | 'HEALTHY';
   predicted_failure_mode: string;
   estimated_rul_hours: number;
-  top_driver: string;
+  telemetry: BatchTelemetrySnapshot;
+  shap_drivers: ShapDriver[];
 }
 
 export interface BatchResults {
@@ -97,13 +123,26 @@ export interface BatchResults {
   warning_count: number;
   healthy_count: number;
   avg_rul_hours: number;
-  results: BatchPredictionItem[];
-  alerts: BatchPredictionItem[];
+  imputed_columns?: string[];
+  vehicles: BatchPredictionItem[];
+}
+
+export interface AuthUser {
+  id: string;
+  email: string;
+  role: 'supervisor' | 'technician' | string;
+}
+
+export interface AuthResponse {
+  access_token: string;
+  token_type: string;
+  user: AuthUser;
 }
 
 export interface HealthStatus {
   status: string;
   model_loaded: boolean;
+  demo_auth_enabled?: boolean;
   metrics: {
     pr_auc?: number;
     roc_auc?: number;

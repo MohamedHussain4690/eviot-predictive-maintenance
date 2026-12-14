@@ -6,6 +6,7 @@ import pandas as pd
 import numpy as np
 from pathlib import Path
 from datetime import datetime, timedelta
+from sklearn.model_selection import train_test_split, GroupShuffleSplit
 
 
 def load_or_generate_data(seed=42, nrows=None):
@@ -103,14 +104,19 @@ def _normalize_to_canonical_schema(df):
         np.maximum(0, (df['brake_pad_wear_pct'] - 60) * 0.08)    # Brake wear > 60%
     )
 
-    # 4. Combined failure risk with controlled noise
+    # 4. Non-linear multi-subsystem hazard + stochastic failure probability
+    # Cross-subsystem interaction prevents simple linear inversion while preserving
+    # realistic non-linear degradation regimes learnable by gradient-boosted trees.
     combined_stress = thermal_stress + battery_stress + mechanical_stress
-    noise = np.random.normal(0, 0.15, size=n_samples)  # Calibrated Gaussian noise
-    failure_risk = combined_stress + noise
+    interaction_stress = 0.25 * (thermal_stress * battery_stress + battery_stress * mechanical_stress)
+    latent_hazard = combined_stress + interaction_stress
+    noise = np.random.normal(0, 0.12, size=n_samples)
+    noisy_hazard = latent_hazard + noise
 
-    # 5. Derive failure_within_48h (binary, ~12-15% failure rate)
-    failure_threshold = np.percentile(failure_risk, 87)  # Top 13% are failures
-    df['failure_within_48h'] = (failure_risk > failure_threshold).astype(int)
+    # Probabilistic 48h failure occurrence calibrated around ~13% positive rate
+    threshold_anchor = np.percentile(latent_hazard, 87)
+    failure_probs = 1.0 / (1.0 + np.exp(-10.0 * (noisy_hazard - threshold_anchor)))
+    df['failure_within_48h'] = (np.random.random(size=n_samples) < failure_probs).astype(int)
 
     # 6. Derive failure_mode (categorical by dominant stress component)
     df['failure_mode'] = 'Healthy'
@@ -127,12 +133,12 @@ def _normalize_to_canonical_schema(df):
         mode_map = {0: 'Thermal', 1: 'Battery', 2: 'Drivetrain'}
         df.loc[failure_mask, 'failure_mode'] = [mode_map[i] for i in dominant_stress]
 
-    # 7. Derive rul_hours (remaining useful life, inversely proportional to stress)
+    # 7. Derive rul_hours (remaining useful life, inversely proportional to latent hazard)
     max_rul = 500.0
     df['rul_hours'] = np.where(
         df['failure_within_48h'] == 1,
-        np.random.uniform(0, 48, size=n_samples),  # Failures: 0-48 hours
-        max_rul * (1 - np.clip(failure_risk / failure_threshold, 0, 0.95)) + np.random.uniform(0, 50, size=n_samples)
+        np.random.uniform(0, 48, size=n_samples),
+        max_rul * (1 - np.clip(latent_hazard / max(threshold_anchor, 1e-6), 0, 0.95)) + np.random.uniform(0, 50, size=n_samples)
     )
 
     # Select only canonical schema columns in correct order
@@ -236,3 +242,54 @@ def _generate_synthetic_data(seed=42, n_samples=15000):
             })
 
     return pd.DataFrame(data)
+
+
+def load_and_split_data(raw_feature_cols, max_rows=30000, test_size=0.2, seed=42):
+    """
+    Single authoritative dataset loader & vehicle-grouped split helper shared by
+    both train.py and error_analysis.py so train/validation splits never diverge.
+    """
+    df = load_or_generate_data(seed=seed)
+
+    if len(df) > max_rows:
+        df, _ = train_test_split(
+            df,
+            test_size=(len(df) - max_rows) / len(df),
+            random_state=seed,
+            stratify=df['failure_within_48h'],
+        )
+        df = df.reset_index(drop=True)
+
+    X = df[raw_feature_cols]
+    y_failure = df['failure_within_48h']
+    y_mode = df['failure_mode']
+    y_rul = df['rul_hours']
+    groups = df['asset_code'] if 'asset_code' in df.columns else None
+
+    if groups is not None and groups.nunique() >= 5:
+        splitter = GroupShuffleSplit(n_splits=1, test_size=test_size, random_state=seed)
+        train_idx, test_idx = next(splitter.split(X, y_failure, groups=groups))
+        return (
+            X.iloc[train_idx], X.iloc[test_idx],
+            y_failure.iloc[train_idx], y_failure.iloc[test_idx],
+            y_mode.iloc[train_idx], y_mode.iloc[test_idx],
+            y_rul.iloc[train_idx], y_rul.iloc[test_idx],
+            df,
+        )
+
+    X_train, X_test, y_failure_train, y_failure_test = train_test_split(
+        X, y_failure, test_size=test_size, random_state=seed, stratify=y_failure
+    )
+    _, _, y_mode_train, y_mode_test = train_test_split(
+        X, y_mode, test_size=test_size, random_state=seed, stratify=y_failure
+    )
+    _, _, y_rul_train, y_rul_test = train_test_split(
+        X, y_rul, test_size=test_size, random_state=seed, stratify=y_failure
+    )
+    return (
+        X_train, X_test,
+        y_failure_train, y_failure_test,
+        y_mode_train, y_mode_test,
+        y_rul_train, y_rul_test,
+        df,
+    )

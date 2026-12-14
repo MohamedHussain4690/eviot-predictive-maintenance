@@ -51,6 +51,14 @@ class TicketUpdate(BaseModel):
     resolution_notes: Optional[str] = Field(None, description="Resolution notes required when resolving")
 
 
+class RemediationPlan(BaseModel):
+    """Prescriptive repair procedure, parts list, and estimated service duration."""
+    title: str
+    estimated_service_mins: int
+    required_parts: List[str]
+    steps: List[str]
+
+
 class TicketResponse(BaseModel):
     """Maintenance ticket response schema."""
     id: str
@@ -62,6 +70,7 @@ class TicketResponse(BaseModel):
     assigned_to: Optional[str] = None
     status: Literal["open", "in_progress", "resolved"]
     resolution_notes: Optional[str] = None
+    remediation_plan: Optional[RemediationPlan] = None
     created_at: datetime
 
     model_config = ConfigDict(from_attributes=True)
@@ -71,6 +80,11 @@ class LoginRequest(BaseModel):
     """Credentials payload for issuing a signed bearer token."""
     email: str = Field(..., description="Registered fleet user email")
     password: str = Field(..., description="Account password")
+
+
+class DemoLoginRequest(BaseModel):
+    """Role selection payload for local/demo quick sign-in when enabled."""
+    role: Literal["supervisor", "technician"]
 
 
 class AuthUserInfo(BaseModel):
@@ -84,3 +98,49 @@ class AuthTokenResponse(BaseModel):
     access_token: str
     token_type: Literal["bearer"] = "bearer"
     user: AuthUserInfo
+
+
+class BatchInspectRowRequest(BaseModel):
+    """Payload for on-demand 4-driver SHAP inspection of a selected batch CSV vehicle."""
+    asset_code: str = Field(..., min_length=1, max_length=64)
+    battery_soh_pct: float = Field(92.0, ge=0.0, le=100.0)
+    battery_soc_pct: float = Field(75.0, ge=0.0, le=100.0)
+    cell_temp_c: float = Field(29.0, ge=-40.0, le=150.0)
+    ambient_temp_c: float = Field(25.0, ge=-50.0, le=80.0)
+    charge_cycles: int = Field(180, ge=0)
+    motor_temp_c: float = Field(55.0, ge=-40.0, le=200.0)
+    motor_rpm: float = Field(3200.0, ge=0.0, le=25000.0)
+    motor_torque_nm: float = Field(190.0, ge=-500.0, le=2000.0)
+    inverter_efficiency_pct: float = Field(94.5, ge=0.0, le=100.0)
+    vibration_rms_mms: float = Field(1.6, ge=0.0, le=100.0)
+    brake_pad_wear_pct: float = Field(22.0, ge=0.0, le=100.0)
+    tire_pressure_psi: float = Field(36.0, ge=0.0, le=100.0)
+    odometer_km: float = Field(45000.0, ge=0.0)
+
+
+class BatchTelemetryPayload(BaseModel):
+    """Normalized + imputed sensor readings captured from a batch CSV row."""
+    battery_soh_pct: float = Field(92.0, ge=0.0, le=100.0)
+    battery_soc_pct: float = Field(75.0, ge=0.0, le=100.0)
+    cell_temp_c: float = Field(29.0, ge=-40.0, le=150.0)
+    ambient_temp_c: float = Field(25.0, ge=-50.0, le=80.0)
+    motor_temp_c: float = Field(55.0, ge=-40.0, le=200.0)
+    motor_torque_nm: float = Field(190.0, ge=-500.0, le=2000.0)
+    motor_rpm: float = Field(3200.0, ge=0.0, le=25000.0)
+    vibration_rms_mms: float = Field(1.6, ge=0.0, le=100.0)
+    brake_pad_wear_pct: float = Field(22.0, ge=0.0, le=100.0)
+    charge_cycles: float = Field(180.0, ge=0.0)
+    tire_pressure_psi: float = Field(36.0, ge=0.0, le=100.0)
+    inverter_efficiency_pct: float = Field(94.5, ge=0.0, le=100.0)
+    odometer_km: float = Field(45000.0, ge=0.0)
+
+
+class BatchTicketRequest(BaseModel):
+    """Payload to promote a selected batch CSV vehicle to live Fleet Matrix, Telemetry Graph, and Tickets."""
+    asset_code: str = Field(..., min_length=1, max_length=64)
+    failure_probability: float = Field(..., ge=0.0, le=1.0)
+    predicted_failure_mode: str = Field(..., min_length=1, max_length=64)
+    estimated_rul_hours: float = Field(..., ge=0.0)
+    shap_summary: Optional[str] = None
+    shap_drivers: Optional[List[ShapDriver]] = None
+    telemetry: BatchTelemetryPayload = Field(default_factory=BatchTelemetryPayload)

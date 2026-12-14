@@ -1,7 +1,9 @@
 """
 Centralized application configuration loaded from environment variables and optional .env file.
+Enforces fail-closed SECRET_KEY validation when APP_ENV=production.
 """
 import os
+import secrets
 from pathlib import Path
 from typing import List
 from dotenv import load_dotenv
@@ -15,10 +17,30 @@ if _root_env.exists():
 elif _backend_env.exists():
     load_dotenv(_backend_env)
 
+_WEAK_SECRETS = {
+    "",
+    "change_me_in_production",
+    "your_secret_key_here",
+    "replace_with_secure_random_key",
+}
+
+
+def _resolve_secret_key(app_env: str) -> str:
+    raw = os.getenv("SECRET_KEY", "").strip()
+    if raw in _WEAK_SECRETS:
+        if app_env.lower() == "production":
+            raise RuntimeError(
+                "SECRET_KEY must be configured with a strong random value when APP_ENV=production."
+            )
+        # Generate an ephemeral per-process secret for local development and tests
+        return secrets.token_urlsafe(32)
+    return raw
+
 
 class Settings(BaseModel):
     """Runtime settings for the EVIoT Predictive Maintenance API."""
 
+    app_env: str = os.getenv("APP_ENV", "development")
     app_title: str = os.getenv(
         "APP_TITLE",
         "EVIoT Predictive Maintenance & Equipment Failure Early-Warning Portal",
@@ -28,7 +50,8 @@ class Settings(BaseModel):
         "DATABASE_URL", "sqlite+aiosqlite:///./predictive_maint.db"
     )
     cors_origins: str = os.getenv("CORS_ORIGINS", "*")
-    secret_key: str = os.getenv("SECRET_KEY", "change_me_in_production")
+    secret_key: str = _resolve_secret_key(os.getenv("APP_ENV", "development"))
+    enable_demo_auth: bool = os.getenv("ENABLE_DEMO_AUTH", "true").lower() in ("1", "true", "yes")
 
     @property
     def cors_origins_list(self) -> List[str]:

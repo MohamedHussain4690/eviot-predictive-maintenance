@@ -6,9 +6,13 @@ import { Activity } from 'lucide-react';
 
 interface TelemetryTrendChartProps {
   selectedAsset: Asset | null;
+  refreshTrigger?: number;
 }
 
-export const TelemetryTrendChart: React.FC<TelemetryTrendChartProps> = ({ selectedAsset }) => {
+export const TelemetryTrendChart: React.FC<TelemetryTrendChartProps> = ({
+  selectedAsset,
+  refreshTrigger = 0,
+}) => {
   const [logs, setLogs] = useState<TelemetryLog[]>([]);
   const [metricMode, setMetricMode] = useState<'thermal' | 'battery' | 'vibration'>('thermal');
   const [loading, setLoading] = useState(false);
@@ -17,7 +21,7 @@ export const TelemetryTrendChart: React.FC<TelemetryTrendChartProps> = ({ select
     if (selectedAsset) {
       loadHistory(selectedAsset.asset_code);
     }
-  }, [selectedAsset]);
+  }, [selectedAsset, refreshTrigger]);
 
   const loadHistory = async (assetCode: string) => {
     setLoading(true);

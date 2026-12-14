@@ -7,6 +7,9 @@ services:
       - "8000:8000"
     environment:
       - PYTHONUNBUFFERED=1
+      - APP_ENV=${APP_ENV:-development}
+      - ENABLE_DEMO_AUTH=${ENABLE_DEMO_AUTH:-true}
+      - SECRET_KEY=${SECRET_KEY:-}
       - DATABASE_URL=sqlite+aiosqlite:///./predictive_maint.db
       - CORS_ORIGINS=http://localhost:3000,http://127.0.0.1:3000,http://localhost:5175,http://127.0.0.1:5175
 

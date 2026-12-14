@@ -12,6 +12,22 @@ import shap
 from app.schemas.telemetry import TelemetryInput, PredictionResponse, ShapDriver
 from ml.features import RAW_FEATURE_COLS, ENGINEERED_FEATURE_COLS
 
+NOMINAL_SENSOR_BASELINES: dict[str, float] = {
+    "battery_soh_pct": 92.0,
+    "battery_soc_pct": 75.0,
+    "cell_temp_c": 29.0,
+    "ambient_temp_c": 25.0,
+    "motor_temp_c": 55.0,
+    "motor_torque_nm": 190.0,
+    "motor_rpm": 3200.0,
+    "vibration_rms_mms": 1.6,
+    "brake_pad_wear_pct": 22.0,
+    "charge_cycles": 180.0,
+    "tire_pressure_psi": 36.0,
+    "odometer_km": 45000.0,
+    "inverter_efficiency_pct": 94.5,
+}
+
 
 def infer_failure_mode_from_features(feature_names: list[str]) -> str:
     """Map ordered SHAP risk-increasing feature names to a physical EV subsystem."""
@@ -151,8 +167,28 @@ class PredictorService:
             inference_ms=round(inference_ms, 2)
         )
 
-    def _compute_shap_drivers(self, input_df: pd.DataFrame, failure_prob: float) -> list[ShapDriver]:
-        """Compute top 3 risk drivers using SHAP with unscaled raw feature values."""
+    def inspect_row_shap(self, telemetry_dict: dict, top_n: int = 4) -> list[ShapDriver]:
+        """Compute top-N SHAP risk drivers for an individual telemetry dictionary with baseline fallbacks."""
+        row_data = {}
+        for col in RAW_FEATURE_COLS:
+            val = telemetry_dict.get(col)
+            if val is None or (isinstance(val, float) and np.isnan(val)):
+                row_data[col] = NOMINAL_SENSOR_BASELINES[col]
+            else:
+                row_data[col] = float(val)
+        input_df = pd.DataFrame([row_data])[RAW_FEATURE_COLS]
+        failure_prob = 0.15
+        if self.failure_clf is not None:
+            try:
+                failure_prob = float(self.failure_clf.predict_proba(input_df)[0][1])
+            except Exception:
+                pass
+        return self._compute_shap_drivers(input_df, failure_prob, top_n=top_n)
+
+    def _compute_shap_drivers(
+        self, input_df: pd.DataFrame, failure_prob: float, top_n: int = 3
+    ) -> list[ShapDriver]:
+        """Compute top-N risk drivers using SHAP with unscaled raw feature values."""
         drivers = []
         try:
             preprocessor = self.failure_clf.named_steps.get('preprocessor') if self.failure_clf else None
@@ -195,7 +231,7 @@ class PredictorService:
                     impacts.append((feat_name, val, abs(imp), imp, direction))
 
                 impacts.sort(key=lambda x: x[2], reverse=True)
-                for feat_name, val, _, imp, direction in impacts[:3]:
+                for feat_name, val, _, imp, direction in impacts[:top_n]:
                     drivers.append(ShapDriver(
                         feature=feat_name,
                         value=round(val, 2),
@@ -211,13 +247,15 @@ class PredictorService:
         soh = row.get('battery_soh_pct', 90.0)
         temp = row.get('cell_temp_c', 35.0)
         vib = row.get('vibration_rms_mms', 2.0)
+        mtemp = row.get('motor_temp_c', 45.0)
 
         drivers = [
             ShapDriver(feature="cell_temp_c", value=round(float(temp), 1), impact=0.35, direction="increases_risk" if temp > 50 else "decreases_risk"),
             ShapDriver(feature="battery_soh_pct", value=round(float(soh), 1), impact=0.28, direction="increases_risk" if soh < 80 else "decreases_risk"),
-            ShapDriver(feature="vibration_rms_mms", value=round(float(vib), 1), impact=0.22, direction="increases_risk" if vib > 4.0 else "decreases_risk")
+            ShapDriver(feature="vibration_rms_mms", value=round(float(vib), 1), impact=0.22, direction="increases_risk" if vib > 4.0 else "decreases_risk"),
+            ShapDriver(feature="motor_temp_c", value=round(float(mtemp), 1), impact=0.18, direction="increases_risk" if mtemp > 65 else "decreases_risk"),
         ]
-        return drivers
+        return drivers[:top_n]
 
 
 # Singleton instance

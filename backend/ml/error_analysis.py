@@ -18,14 +18,13 @@ from sklearn.metrics import (
     mean_absolute_error,
     mean_squared_error
 )
-from sklearn.model_selection import train_test_split, GroupShuffleSplit
 
 # Add backend directory to Python path so script runs directly or via -m
 backend_dir = Path(__file__).parent.parent
 if str(backend_dir) not in sys.path:
     sys.path.insert(0, str(backend_dir))
 
-from ml.data_generator import load_or_generate_data
+from ml.data_generator import load_and_split_data
 from ml.features import RAW_FEATURE_COLS
 
 
@@ -37,34 +36,14 @@ def run_error_analysis():
     if not artifacts_dir.exists():
         raise FileNotFoundError(f"Artifacts directory not found at {artifacts_dir}. Run train.py first.")
 
-    print("Loading data...")
-    df = load_or_generate_data()
-
-    # Stratified sample if large
-    if len(df) > 30000:
-        df, _ = train_test_split(
-            df, test_size=(len(df) - 30000) / len(df), random_state=42, stratify=df['failure_within_48h']
-        )
-        df = df.reset_index(drop=True)
-
-    X = df[RAW_FEATURE_COLS]
-    y_failure = df['failure_within_48h']
-    y_mode = df['failure_mode']
-    y_rul = df['rul_hours']
-    groups = df['asset_code'] if 'asset_code' in df.columns else None
-
-    # Recreate exact held-out vehicle-grouped validation split (20% test)
-    if groups is not None and groups.nunique() >= 5:
-        splitter = GroupShuffleSplit(n_splits=1, test_size=0.2, random_state=42)
-        _, val_idx = next(splitter.split(X, y_failure, groups=groups))
-        X_val = X.iloc[val_idx]
-        y_failure_val = y_failure.iloc[val_idx]
-        y_mode_val = y_mode.iloc[val_idx]
-        y_rul_val = y_rul.iloc[val_idx]
-    else:
-        _, X_val, _, y_failure_val, _, y_mode_val, _, y_rul_val = train_test_split(
-            X, y_failure, y_mode, y_rul, test_size=0.2, random_state=42, stratify=y_failure
-        )
+    print("Loading shared vehicle-grouped validation split...")
+    (
+        _, X_val,
+        _, y_failure_val,
+        _, y_mode_val,
+        _, y_rul_val,
+        _,
+    ) = load_and_split_data(RAW_FEATURE_COLS)
 
     print(f"Validation Split: {len(X_val)} rows, {y_failure_val.mean():.1%} failure rate")
 
@@ -152,14 +131,18 @@ def run_error_analysis():
     print(f"Healthy RUL (>= 50h): MAE={healthy_mae:.2f}h | RMSE={healthy_rmse:.2f}h")
 
     # -------------------------------------------------------------
-    # 4. Operating-Condition Slice Audit
-    # -----------------------------
+    # 4. Operating-Condition Slice Audit (dataset-calibrated regimes)
+    # -------------------------------------------------------------
     print("\n--- Operating-Condition Slice Audit ---")
+    vib_p90 = float(X_val['vibration_rms_mms'].quantile(0.90))
+    dist_p90 = float(X_val['odometer_km'].quantile(0.90))
+    amb_p90 = float(X_val['ambient_temp_c'].quantile(0.90))
     slices = {
-        "high_mileage (odometer > 100k km)": X_val['odometer_km'] > 100000,
-        "high_ambient_heat (ambient_temp > 35°C)": X_val['ambient_temp_c'] > 35.0,
         "aged_battery (soh < 75%)": X_val['battery_soh_pct'] < 75.0,
-        "high_vibration (vibration > 6.0 mm/s)": X_val['vibration_rms_mms'] > 6.0
+        "elevated_motor_heat (motor_temp > 70°C)": X_val['motor_temp_c'] > 70.0,
+        f"high_ambient_heat (>= P90: {amb_p90:.1f}°C)": X_val['ambient_temp_c'] >= amb_p90,
+        f"high_vibration (>= P90: {vib_p90:.2f} mm/s)": X_val['vibration_rms_mms'] >= vib_p90,
+        f"high_trip_distance (>= P90: {dist_p90:.1f} km)": X_val['odometer_km'] >= dist_p90,
     }
 
     slice_results = {}

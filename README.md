@@ -49,35 +49,39 @@ Commercial electric delivery vans (`EV-FLT-101`–`EV-FLT-108`) face high operat
 - **Interactive Sensor Stress Sandbox:** Adjust cell temperature, battery SoH, vibration RMS, and motor torque sliders to run real-time what-if inference and observe live risk, RUL, and SHAP updates.
 - **RBAC Maintenance Work Orders:** Automated P1/P2 ticket creation on critical risk detections with non-healthy fault-mode fallback (`Battery`, `Thermal`, `Drivetrain`), root-cause chips, status filtering (`ALL`, `OPEN`, `IN PROGRESS`, `RESOLVED`), and role-separated controls (`SUPERVISOR` technician assignment vs. `TECHNICIAN` repair & resolution).
 - **Batch CSV Diagnostics (Up to 50MB):** Score entire fleet CSV exports in one upload with automatic `0–1` percentage normalization, summary KPI breakdown (`TOTAL SCORED`, `CRITICAL`, `WARNING`, `HEALTHY`, `AVG FLEET RUL`), and tier-filtered results inspection.
+- **Authentication & RBAC Enforcement:** All fleet data, inference, simulation, batch CSV, and work-order routes require HS256 JWT bearer authentication (`POST /api/v1/auth/login` or dev-gated `POST /api/v1/auth/demo-login` when `ENABLE_DEMO_AUTH=true`), with server-enforced role guards (`SUPERVISOR` technician assignment vs. `TECHNICIAN` repair & resolution).
 
 ---
 
 ## 4. Model Benchmarks & Error Analysis
 
-All metrics below are directly recorded in [`backend/ml/artifacts/model_metrics.json`](backend/ml/artifacts/model_metrics.json) and [`backend/ml/artifacts/error_analysis_report.json`](backend/ml/artifacts/error_analysis_report.json) on a `6,032`-row vehicle-grouped (`GroupShuffleSplit` by `asset_code`) held-out validation split (`13.1%` positive failure rate).
+All metrics below are directly recorded in [`backend/ml/artifacts/model_metrics.json`](backend/ml/artifacts/model_metrics.json) and [`backend/ml/artifacts/error_analysis_report.json`](backend/ml/artifacts/error_analysis_report.json) on a `5,946`-row vehicle-grouped (`GroupShuffleSplit` by `asset_code`) held-out validation split (`13.1%` positive failure rate).
 
 ### Trained Artifact Summary
 
 | Task | Model Family | Validation Performance |
 | :--- | :--- | :--- |
-| **48h Failure Classification** | `XGBClassifier` | **PR-AUC:** `0.9968` \| **ROC-AUC:** `0.9995` \| **F1:** `0.9664` |
-| **Remaining Useful Life (RUL)** | `LGBMRegressor` | **Overall MAE:** `16.31 hrs` \| **Critical (`< 50h`) MAE:** `12.98 hrs` (RMSE `15.87 hrs`) \| **Healthy (`>= 50h`) MAE:** `16.84 hrs` (RMSE `21.01 hrs`) |
+| **48h Failure Classification** | `XGBClassifier` | **PR-AUC:** `0.9967` \| **ROC-AUC:** `0.9995` \| **F1:** `0.9722` |
+| **Remaining Useful Life (RUL)** | `LGBMRegressor` | **Overall MAE:** `13.09 hrs` \| **Critical (`< 50h`) MAE:** `13.40 hrs` (RMSE `16.09 hrs`) \| **Healthy (`>= 50h`) MAE:** `13.04 hrs` (RMSE `15.60 hrs`) |
 | **Failure Mode Attribution** | `RandomForestClassifier` | Multi-class (`Healthy`, `Battery`, `Thermal`, `Drivetrain`) with probability & SHAP-backed non-healthy fallback when risk `>= 40%` |
 
-> **Engineering Note on Target Calibration:** During preprocessing in [`backend/ml/data_generator.py`](backend/ml/data_generator.py), uncorrelated raw Kaggle labels are replaced with physics-derived thermal, battery degradation, and drivetrain stress targets plus Gaussian noise, explaining the high `PR-AUC` / `ROC-AUC` separation.
+> **Engineering Note on Target Calibration:** During preprocessing in [`backend/ml/data_generator.py`](backend/ml/data_generator.py), uncorrelated raw Kaggle labels are calibrated using normalized multi-subsystem stress interactions (`thermal`, `battery`, and `drivetrain` cross-terms) and stochastic logistic hazard sampling rather than hard single-feature cutoffs.
 
 ### Decision Threshold Calibration
 
 | Threshold | Operational Role | Precision | Recall | F1 | False Negative Rate | Confusion Matrix (`TN / FP / FN / TP`) |
 | :---: | :--- | :---: | :---: | :---: | :---: | :--- |
-| **`0.40`** | `WARNING` Early-Warning Trigger | `0.9468` | **`0.9874`** | `0.9667` | **`0.0126`** | `5195 / 44 / 10 / 783` |
-| **`0.50`** | Balanced Classification | `0.9534` | `0.9798` | `0.9664` | `0.0202` | `5201 / 38 / 16 / 777` |
-| **`0.70`** | `CRITICAL` & Auto-Ticket Trigger | **`0.9673`** | `0.9710` | `0.9692` | `0.0290` | `5213 / 26 / 23 / 770` |
+| **`0.40`** | `WARNING` Early-Warning Trigger | `0.9555` | **`0.9910`** | **`0.9729`** | **`0.0090`** | `5130 / 36 / 7 / 773` |
+| **`0.50`** | Balanced Classification | `0.9589` | `0.9859` | `0.9722` | `0.0141` | `5133 / 33 / 11 / 769` |
+| **`0.70`** | `CRITICAL` & Auto-Ticket Trigger | **`0.9646`** | `0.9782` | `0.9714` | `0.0218` | `5138 / 28 / 17 / 763` |
 
 ### Operating-Condition Slice Audit
 
-- **`aged_battery (soh < 75%)`:** `906` validation samples — **PR-AUC `0.9984`**, **Recall `0.9880`**.
-- **Extreme Tail Coverage (`odometer > 100k km`, `ambient_temp > 35°C`, `vibration > 6.0 mm/s`):** `0` samples present in the `6,032`-row validation split, highlighting the value of targeted telemetry collection in extreme operating regimes.
+- **`aged_battery (soh < 75%)`:** `913` samples — **PR-AUC `0.9979`**, **Recall `0.9920`**
+- **`elevated_motor_heat (motor_temp > 70°C)`:** `923` samples — **PR-AUC `0.9972`**, **Recall `0.9873`**
+- **`high_ambient_heat (>= P90: 23.2°C)`:** `595` samples — **PR-AUC `0.9906`**, **Recall `0.9880`**
+- **`high_vibration (>= P90: 1.33 mm/s)`:** `595` samples — **PR-AUC `0.9992`**, **Recall `0.9884`**
+- **`high_trip_distance (>= P90: 65.3 km)`:** `595` samples — **PR-AUC `0.9975`**, **Recall `0.9873`**
 
 ---
 
@@ -140,9 +144,11 @@ Configure variables from [`.env.example`](.env.example):
 
 | Variable | Service | Description | Example |
 | :--- | :--- | :--- | :--- |
+| `APP_ENV` | Backend | Runtime mode (`development` or `production`; fails closed if `SECRET_KEY` is weak/unset in production) | `production` |
 | `DATABASE_URL` | Backend | Async SQLAlchemy database URL | `sqlite+aiosqlite:///./predictive_maint.db` |
 | `CORS_ORIGINS` | Backend | Comma-separated allowed frontend origins (or `*`) | `https://your-frontend.vercel.app` |
-| `SECRET_KEY` | Backend | Application secret key | `<SECURE_RANDOM_STRING>` |
+| `SECRET_KEY` | Backend | HS256 JWT signing secret (ephemeral per-process in dev when unset; mandatory in production) | `<SECURE_RANDOM_STRING>` |
+| `ENABLE_DEMO_AUTH` | Backend | Enables 1-click Demo Supervisor / Technician login buttons (`false` recommended in production) | `false` |
 | `VITE_API_URL` | Frontend | Base URL of the deployed FastAPI API | `<YOUR_DEPLOYED_BACKEND_URL>/api/v1` |
 
 ### Deploy Backend on Render
