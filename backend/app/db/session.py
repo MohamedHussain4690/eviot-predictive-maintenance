@@ -68,23 +68,34 @@ async def init_db():
         await conn.run_sync(_ensure_asset_columns)
 
     async with AsyncSessionLocal() as session:
+        from app.auth import hash_password
+
         # Check if users already exist
-        result = await session.execute(select(User).limit(1))
-        if result.scalar_one_or_none() is None:
-            # Seed demo users (passwords are hashed demo strings)
+        result = await session.execute(select(User))
+        existing_users = result.scalars().all()
+        if not existing_users:
             supervisor = User(
                 email="supervisor@eviot.io",
-                password_hash="hashed_demo_supervisor_pass",
+                password_hash=hash_password("supervisor123"),
                 role="supervisor"
             )
             technician = User(
                 email="tech@eviot.io",
-                password_hash="hashed_demo_tech_pass",
+                password_hash=hash_password("tech123"),
                 role="technician"
             )
             session.add_all([supervisor, technician])
             await session.commit()
             print("[DB Seed] Seeded demo RBAC users.")
+        else:
+            users_dirty = False
+            for u in existing_users:
+                if not u.password_hash.startswith("pbkdf2_sha256$"):
+                    default_pw = "supervisor123" if u.role == "supervisor" else "tech123"
+                    u.password_hash = hash_password(default_pw)
+                    users_dirty = True
+            if users_dirty:
+                await session.commit()
 
         # Check if assets already exist
         asset_result = await session.execute(select(Asset))

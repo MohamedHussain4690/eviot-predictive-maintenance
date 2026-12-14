@@ -18,7 +18,7 @@ from sklearn.metrics import (
     mean_absolute_error,
     mean_squared_error
 )
-from sklearn.model_selection import train_test_split
+from sklearn.model_selection import train_test_split, GroupShuffleSplit
 
 # Add backend directory to Python path so script runs directly or via -m
 backend_dir = Path(__file__).parent.parent
@@ -51,11 +51,20 @@ def run_error_analysis():
     y_failure = df['failure_within_48h']
     y_mode = df['failure_mode']
     y_rul = df['rul_hours']
+    groups = df['asset_code'] if 'asset_code' in df.columns else None
 
-    # Recreate exact held-out validation split (20% test)
-    _, X_val, _, y_failure_val, _, y_mode_val, _, y_rul_val = train_test_split(
-        X, y_failure, y_mode, y_rul, test_size=0.2, random_state=42, stratify=y_failure
-    )
+    # Recreate exact held-out vehicle-grouped validation split (20% test)
+    if groups is not None and groups.nunique() >= 5:
+        splitter = GroupShuffleSplit(n_splits=1, test_size=0.2, random_state=42)
+        _, val_idx = next(splitter.split(X, y_failure, groups=groups))
+        X_val = X.iloc[val_idx]
+        y_failure_val = y_failure.iloc[val_idx]
+        y_mode_val = y_mode.iloc[val_idx]
+        y_rul_val = y_rul.iloc[val_idx]
+    else:
+        _, X_val, _, y_failure_val, _, y_mode_val, _, y_rul_val = train_test_split(
+            X, y_failure, y_mode, y_rul, test_size=0.2, random_state=42, stratify=y_failure
+        )
 
     print(f"Validation Split: {len(X_val)} rows, {y_failure_val.mean():.1%} failure rate")
 

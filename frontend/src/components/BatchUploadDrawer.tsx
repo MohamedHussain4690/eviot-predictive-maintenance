@@ -20,6 +20,7 @@ export const BatchUploadDrawer: React.FC<BatchUploadDrawerProps> = ({ isOpen, on
   const [uploading, setUploading] = useState(false);
   const [results, setResults] = useState<BatchResults | null>(null);
   const [tierFilter, setTierFilter] = useState<TierFilter>('ALL');
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const dragRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -27,20 +28,33 @@ export const BatchUploadDrawer: React.FC<BatchUploadDrawerProps> = ({ isOpen, on
       setFile(null);
       setResults(null);
       setTierFilter('ALL');
+      setErrorMessage(null);
     }
   }, [isOpen]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isOpen, onClose]);
 
   if (!isOpen) return null;
 
   const validateCsvFile = (candidate: File): boolean => {
     if (!candidate.name.toLowerCase().endsWith('.csv')) {
-      alert('Please select a .csv file only.');
+      setErrorMessage('Please select a .csv file only.');
       return false;
     }
     if (candidate.size > MAX_CSV_BYTES) {
-      alert('CSV file exceeds the maximum 50MB upload limit.');
+      setErrorMessage('CSV file exceeds the maximum 50MB upload limit.');
       return false;
     }
+    setErrorMessage(null);
     return true;
   };
 
@@ -73,6 +87,7 @@ export const BatchUploadDrawer: React.FC<BatchUploadDrawerProps> = ({ isOpen, on
 
   const uploadCsvFile = async (targetFile: File) => {
     setUploading(true);
+    setErrorMessage(null);
     try {
       const res = await predictBatchCsv(targetFile);
       setTierFilter('ALL');
@@ -80,7 +95,7 @@ export const BatchUploadDrawer: React.FC<BatchUploadDrawerProps> = ({ isOpen, on
     } catch (err) {
       console.error('Batch prediction failed:', err);
       const message = err instanceof Error ? err.message : 'Failed to process batch CSV.';
-      alert(`${message} Ensure the file format matches expected sensor columns.`);
+      setErrorMessage(`${message} Ensure the CSV includes all required sensor columns.`);
     } finally {
       setUploading(false);
     }
@@ -352,7 +367,12 @@ export const BatchUploadDrawer: React.FC<BatchUploadDrawerProps> = ({ isOpen, on
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="batch-drawer-title"
+    >
       <div
         className="absolute inset-0 bg-black/40 backdrop-blur-sm animate-fade-in"
         onClick={onClose}
@@ -364,15 +384,31 @@ export const BatchUploadDrawer: React.FC<BatchUploadDrawerProps> = ({ isOpen, on
               <FileText className="w-5 h-5 text-emerald-300" />
             </div>
             <div>
-              <h2 className="font-bold text-base font-mono tracking-wide">BATCH CSV DIAGNOSTICS</h2>
+              <h2 id="batch-drawer-title" className="font-bold text-base font-mono tracking-wide">BATCH CSV DIAGNOSTICS</h2>
               <p className="text-xs text-white/60 font-mono">Upload fleet telemetry CSV (up to 50MB) → Score every vehicle</p>
             </div>
           </div>
-          <button onClick={onClose} className="text-white/60 hover:text-white p-1 rounded transition-colors cursor-pointer">
+          <button
+            onClick={onClose}
+            aria-label="Close batch diagnostics drawer"
+            className="text-white/60 hover:text-white p-1 rounded transition-colors cursor-pointer"
+          >
             <X className="w-5 h-5" />
           </button>
         </div>
         <div className="flex-1 overflow-y-auto p-6 space-y-5 font-mono">
+          {errorMessage && (
+            <div role="alert" className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700 flex items-center justify-between gap-2">
+              <span>{errorMessage}</span>
+              <button
+                onClick={() => setErrorMessage(null)}
+                aria-label="Dismiss batch error"
+                className="text-red-500 hover:text-red-800 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          )}
           {!results ? (
             <>
               <UploadZone />

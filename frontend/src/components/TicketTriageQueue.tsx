@@ -16,13 +16,17 @@ export const TicketTriageQueue: React.FC<TicketTriageQueueProps> = ({ role, refr
   const [loading, setLoading] = useState<boolean>(true);
   const [resolvingTicketId, setResolvingTicketId] = useState<string | null>(null);
   const [resolutionNotes, setResolutionNotes] = useState<string>('');
+  const [actionError, setActionError] = useState<string | null>(null);
 
   const loadTickets = async () => {
     try {
       const filter = statusFilter === 'all' ? undefined : statusFilter;
       const data = await getTickets(filter);
       setTickets(data);
+      setActionError(null);
     } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to load tickets';
+      setActionError(msg);
       console.error('Failed to load tickets:', err);
     } finally {
       setLoading(false);
@@ -39,6 +43,7 @@ export const TicketTriageQueue: React.FC<TicketTriageQueueProps> = ({ role, refr
 
   const handleAssignTech = async (ticketId: string, userIdOrEmail: string) => {
     if (role !== 'supervisor') return;
+    setActionError(null);
     try {
       await updateTicket(ticketId, {
         assigned_to: userIdOrEmail,
@@ -46,11 +51,14 @@ export const TicketTriageQueue: React.FC<TicketTriageQueueProps> = ({ role, refr
       });
       await loadTickets();
     } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to assign ticket';
+      setActionError(msg);
       console.error('Failed to assign ticket:', err);
     }
   };
 
   const handleStatusUpdate = async (ticketId: string, newStatus: string, notes?: string) => {
+    setActionError(null);
     try {
       await updateTicket(ticketId, {
         status: newStatus,
@@ -60,6 +68,8 @@ export const TicketTriageQueue: React.FC<TicketTriageQueueProps> = ({ role, refr
       setResolutionNotes('');
       await loadTickets();
     } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to update ticket status';
+      setActionError(msg);
       console.error('Failed to update ticket status:', err);
     }
   };
@@ -144,6 +154,11 @@ export const TicketTriageQueue: React.FC<TicketTriageQueueProps> = ({ role, refr
 
       {/* Work Order Cards Stack */}
       <div className="p-4 sm:p-5">
+        {actionError && (
+          <div role="alert" className="mb-3 px-3 py-2 rounded-lg bg-red-50 border border-red-200 text-xs font-mono text-red-700">
+            {actionError}
+          </div>
+        )}
         {tickets.length === 0 ? (
           <div className="p-8 text-center text-neutral-400 font-mono text-xs">
             {loading ? 'Loading work orders...' : 'No maintenance tickets match the current filter. Fleet operating normally.'}

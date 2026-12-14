@@ -2,6 +2,37 @@ import { Asset, TelemetryLog, TelemetryInput, PredictionResponse, MaintenanceTic
 
 const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://127.0.0.1:8000/api/v1';
 
+let authToken: string | null = null;
+
+export function setAuthToken(token: string | null) {
+  authToken = token;
+}
+
+async function parseErrorDetail(res: Response, fallback: string): Promise<string> {
+  try {
+    const body = await res.json();
+    if (body?.detail) return String(body.detail);
+  } catch {
+    // ignore JSON parse error
+  }
+  return fallback;
+}
+
+export async function loginDemoUser(
+  email: string,
+  password: string
+): Promise<{ access_token: string; token_type: string; user: UserAccount }> {
+  const res = await fetch(`${API_BASE_URL}/auth/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email, password })
+  });
+  if (!res.ok) throw new Error(await parseErrorDetail(res, 'Failed to authenticate'));
+  const data = await res.json();
+  setAuthToken(data.access_token);
+  return data;
+}
+
 export async function getHealth(): Promise<HealthStatus> {
   const res = await fetch(`${API_BASE_URL}/health`);
   if (!res.ok) throw new Error('Failed to fetch health status');
@@ -56,12 +87,16 @@ export async function getTickets(statusFilter?: string): Promise<MaintenanceTick
 }
 
 export async function updateTicket(ticketId: string, payload: { status?: string; assigned_to?: string; resolution_notes?: string }): Promise<MaintenanceTicket> {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (authToken) {
+    headers['Authorization'] = `Bearer ${authToken}`;
+  }
   const res = await fetch(`${API_BASE_URL}/tickets/${ticketId}`, {
     method: 'PATCH',
-    headers: { 'Content-Type': 'application/json' },
+    headers,
     body: JSON.stringify(payload)
   });
-  if (!res.ok) throw new Error('Failed to update maintenance ticket');
+  if (!res.ok) throw new Error(await parseErrorDetail(res, 'Failed to update maintenance ticket'));
   return res.json();
 }
 

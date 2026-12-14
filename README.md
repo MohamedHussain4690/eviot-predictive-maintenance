@@ -54,14 +54,14 @@ Commercial electric delivery vans (`EV-FLT-101`–`EV-FLT-108`) face high operat
 
 ## 4. Model Benchmarks & Error Analysis
 
-All metrics below are directly recorded in [`backend/ml/artifacts/model_metrics.json`](backend/ml/artifacts/model_metrics.json) and [`backend/ml/artifacts/error_analysis_report.json`](backend/ml/artifacts/error_analysis_report.json) on a `6,000`-row held-out validation split (`13.0%` positive failure rate).
+All metrics below are directly recorded in [`backend/ml/artifacts/model_metrics.json`](backend/ml/artifacts/model_metrics.json) and [`backend/ml/artifacts/error_analysis_report.json`](backend/ml/artifacts/error_analysis_report.json) on a `6,032`-row vehicle-grouped (`GroupShuffleSplit` by `asset_code`) held-out validation split (`13.1%` positive failure rate).
 
 ### Trained Artifact Summary
 
 | Task | Model Family | Validation Performance |
 | :--- | :--- | :--- |
-| **48h Failure Classification** | `XGBClassifier` | **PR-AUC:** `0.9968` \| **ROC-AUC:** `0.9995` \| **F1:** `0.9725` |
-| **Remaining Useful Life (RUL)** | `LGBMRegressor` | **Overall MAE:** `16.53 hrs` \| **Critical (`< 50h`) MAE:** `14.00 hrs` (RMSE `17.01 hrs`) \| **Healthy (`>= 50h`) MAE:** `16.93 hrs` (RMSE `21.14 hrs`) |
+| **48h Failure Classification** | `XGBClassifier` | **PR-AUC:** `0.9968` \| **ROC-AUC:** `0.9995` \| **F1:** `0.9664` |
+| **Remaining Useful Life (RUL)** | `LGBMRegressor` | **Overall MAE:** `16.31 hrs` \| **Critical (`< 50h`) MAE:** `12.98 hrs` (RMSE `15.87 hrs`) \| **Healthy (`>= 50h`) MAE:** `16.84 hrs` (RMSE `21.01 hrs`) |
 | **Failure Mode Attribution** | `RandomForestClassifier` | Multi-class (`Healthy`, `Battery`, `Thermal`, `Drivetrain`) with probability & SHAP-backed non-healthy fallback when risk `>= 40%` |
 
 > **Engineering Note on Target Calibration:** During preprocessing in [`backend/ml/data_generator.py`](backend/ml/data_generator.py), uncorrelated raw Kaggle labels are replaced with physics-derived thermal, battery degradation, and drivetrain stress targets plus Gaussian noise, explaining the high `PR-AUC` / `ROC-AUC` separation.
@@ -70,14 +70,14 @@ All metrics below are directly recorded in [`backend/ml/artifacts/model_metrics.
 
 | Threshold | Operational Role | Precision | Recall | F1 | False Negative Rate | Confusion Matrix (`TN / FP / FN / TP`) |
 | :---: | :--- | :---: | :---: | :---: | :---: | :--- |
-| **`0.40`** | `WARNING` Early-Warning Trigger | `0.9635` | **`0.9808`** | `0.9720` | **`0.0192`** | `5191 / 29 / 15 / 765` |
-| **`0.50`** | Balanced Classification | `0.9694` | `0.9756` | `0.9725` | `0.0244` | `5196 / 24 / 19 / 761` |
-| **`0.70`** | `CRITICAL` & Auto-Ticket Trigger | **`0.9768`** | `0.9705` | `0.9736` | `0.0295` | `5202 / 18 / 23 / 757` |
+| **`0.40`** | `WARNING` Early-Warning Trigger | `0.9468` | **`0.9874`** | `0.9667` | **`0.0126`** | `5195 / 44 / 10 / 783` |
+| **`0.50`** | Balanced Classification | `0.9534` | `0.9798` | `0.9664` | `0.0202` | `5201 / 38 / 16 / 777` |
+| **`0.70`** | `CRITICAL` & Auto-Ticket Trigger | **`0.9673`** | `0.9710` | `0.9692` | `0.0290` | `5213 / 26 / 23 / 770` |
 
 ### Operating-Condition Slice Audit
 
-- **`aged_battery (soh < 75%)`:** `887` validation samples — **PR-AUC `0.9982`**, **Recall `0.9850`**.
-- **Extreme Tail Coverage (`odometer > 100k km`, `ambient_temp > 35°C`, `vibration > 6.0 mm/s`):** `0` samples present in the `6,000`-row validation split, highlighting the value of targeted telemetry collection in extreme operating regimes.
+- **`aged_battery (soh < 75%)`:** `906` validation samples — **PR-AUC `0.9984`**, **Recall `0.9880`**.
+- **Extreme Tail Coverage (`odometer > 100k km`, `ambient_temp > 35°C`, `vibration > 6.0 mm/s`):** `0` samples present in the `6,032`-row validation split, highlighting the value of targeted telemetry collection in extreme operating regimes.
 
 ---
 
@@ -87,7 +87,7 @@ All metrics below are directly recorded in [`backend/ml/artifacts/model_metrics.
 predictive-maintenance-portal/
 ├── backend/
 │   ├── app/
-│   │   ├── api/routes.py             # REST endpoints (/health, /assets, /predict, /predict/batch, /simulate/tick, /users, /tickets)
+│   │   ├── api/routes.py             # REST endpoints (/auth, /health, /assets, /predict, /predict/batch, /simulate/tick, /users, /tickets)
 │   │   ├── db/
 │   │   │   ├── models.py             # SQLAlchemy ORM (User, Asset, TelemetryLog, MaintenanceTicket)
 │   │   │   └── session.py            # Async SQLite engine, schema sync, and demo fleet seeding
@@ -95,7 +95,8 @@ predictive-maintenance-portal/
 │   │   ├── services/
 │   │   │   ├── predictor.py          # Joblib model loader, inference, SHAP TreeExplainer, fault fallback
 │   │   │   └── simulator.py          # Fleet telemetry simulator with monotonic odometer progression
-│   │   ├── config.py                 # Pydantic-settings environment configuration
+│   │   ├── auth.py                   # PBKDF2 password hashing, HS256 bearer JWT & FastAPI RBAC guards
+│   │   ├── config.py                 # Environment configuration loaded via python-dotenv + Pydantic
 │   │   └── main.py                   # FastAPI entrypoint with lifespan & configurable CORS
 │   ├── ml/
 │   │   ├── artifacts/                # Tracked .joblib models, model_metrics.json, error_analysis_report.json

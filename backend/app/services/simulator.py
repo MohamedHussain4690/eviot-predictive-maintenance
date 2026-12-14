@@ -16,9 +16,17 @@ class TelemetrySimulator:
             f"EV-FLT-{i}": float(25000 + (i - 101) * 12500)
             for i in range(101, 109)
         }
-        # Cache a pool of realistic telemetry rows from load_or_generate_data()
+        # Lazy-load a bounded telemetry pool on first tick to avoid slow startup/imports
+        self._df_pool = None
+        self._pool_loaded = False
+
+    def _ensure_pool(self):
+        """Lazily load a capped 2,000-row sample pool from CSV or synthetic generator."""
+        if self._pool_loaded:
+            return
+        self._pool_loaded = True
         try:
-            self._df_pool = load_or_generate_data()
+            self._df_pool = load_or_generate_data(nrows=2000)
         except Exception:
             self._df_pool = None
 
@@ -33,6 +41,7 @@ class TelemetrySimulator:
         current_odometer_km: float | None = None
     ) -> TelemetryInput:
         """Generate a single realistic telemetry payload for an asset while advancing lifetime odometer."""
+        self._ensure_pool()
         if asset_code is None:
             asset_code = self.pick_asset_code()
 

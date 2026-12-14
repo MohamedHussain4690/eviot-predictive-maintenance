@@ -21,18 +21,26 @@ export const DiagnosticsInspector: React.FC<DiagnosticsInspectorProps> = ({ sele
   const [motorTorque, setMotorTorque] = useState<number>(180.0);
   const [runningInference, setRunningInference] = useState<boolean>(false);
   const [latestPrediction, setLatestPrediction] = useState<PredictionResponse | null>(null);
+  const [inferenceError, setInferenceError] = useState<string | null>(null);
 
-  // Requirement 2: Dependency fixed to selectedAsset?.id so background polls don't reset sliders
+  // Reset sandbox sliders & previous manual simulation only when switching to a different asset
   useEffect(() => {
     if (selectedAsset) {
-      loadTelemetry(selectedAsset.asset_code);
       setCellTemp(38.0);
       setBatterySoh(92.0 - (selectedAsset.current_risk_score * 20));
       setVibration(2.0 + (selectedAsset.current_risk_score * 4));
       setMotorTorque(180.0);
       setLatestPrediction(null);
+      setInferenceError(null);
     }
   }, [selectedAsset?.id]);
+
+  // Refresh latest telemetry & SHAP drivers whenever selectedAsset updates (e.g. during auto-stream)
+  useEffect(() => {
+    if (selectedAsset) {
+      loadTelemetry(selectedAsset.asset_code);
+    }
+  }, [selectedAsset]);
 
   const loadTelemetry = async (assetCode: string) => {
     setLoadingLogs(true);
@@ -47,8 +55,9 @@ export const DiagnosticsInspector: React.FC<DiagnosticsInspectorProps> = ({ sele
   };
 
   const handleRunSandboxInference = async () => {
-    if (!selectedAsset) return;
+    if (!selectedAsset || runningInference) return;
     setRunningInference(true);
+    setInferenceError(null);
     try {
       const payload: TelemetryInput = {
         asset_code: selectedAsset.asset_code,
@@ -71,6 +80,8 @@ export const DiagnosticsInspector: React.FC<DiagnosticsInspectorProps> = ({ sele
       setLatestPrediction(res);
       onPredictionCompleted();
     } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Inference request failed';
+      setInferenceError(msg);
       console.error(err);
     } finally {
       setRunningInference(false);
@@ -284,6 +295,11 @@ export const DiagnosticsInspector: React.FC<DiagnosticsInspectorProps> = ({ sele
                 {runningInference ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
                 RUN LIVE ML INFERENCE
               </button>
+              {inferenceError && (
+                <div className="text-[11px] text-red-400 bg-red-950/60 border border-red-500/40 rounded px-2.5 py-1.5">
+                  {inferenceError}
+                </div>
+              )}
             </div>
 
             {latestPrediction && (

@@ -10,7 +10,7 @@ import pandas as pd
 import shap
 
 from app.schemas.telemetry import TelemetryInput, PredictionResponse, ShapDriver
-from ml.features import RAW_FEATURE_COLS
+from ml.features import RAW_FEATURE_COLS, ENGINEERED_FEATURE_COLS
 
 
 def infer_failure_mode_from_features(feature_names: list[str]) -> str:
@@ -74,7 +74,7 @@ class PredictorService:
             print("[Predictor] Successfully loaded all ML artifacts and models.")
         except Exception as e:
             print(f"[Predictor Warning] Failed to load artifacts: {e}. Running in stub mode.")
-            self.is_loaded = True
+            self.is_loaded = False
 
     def predict(self, telemetry: TelemetryInput) -> PredictionResponse:
         """Run real-time inference, feature transformation, SHAP explainability, and latency tracking."""
@@ -178,10 +178,7 @@ class PredictorService:
                 else:
                     shap_vals = shap_values
 
-                feature_names = RAW_FEATURE_COLS + [
-                    'thermal_delta_c', 'cycle_soh_degradation_ratio', 'mechanical_power_kw',
-                    'torque_rpm_stress_index', 'wear_velocity_per_1k_km', 'vibration_zscore'
-                ]
+                feature_names = RAW_FEATURE_COLS + ENGINEERED_FEATURE_COLS
 
                 impacts = []
                 for idx, feat_name in enumerate(feature_names[:len(shap_vals)]):

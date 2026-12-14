@@ -65,3 +65,22 @@ class TicketResponse(BaseModel):
     created_at: datetime
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class LoginRequest(BaseModel):
+    """Credentials payload for issuing a signed bearer token."""
+    email: str = Field(..., description="Registered fleet user email")
+    password: str = Field(..., description="Account password")
+
+
+class AuthUserInfo(BaseModel):
+    id: str
+    email: str
+    role: Literal["supervisor", "technician"]
+
+
+class AuthTokenResponse(BaseModel):
+    """JWT login response."""
+    access_token: str
+    token_type: Literal["bearer"] = "bearer"
+    user: AuthUserInfo

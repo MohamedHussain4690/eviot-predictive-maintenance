@@ -3,12 +3,17 @@ Relational async SQLAlchemy ORM models for the Predictive Maintenance Portal.
 Includes User, Asset, TelemetryLog, and MaintenanceTicket.
 """
 import uuid
-from datetime import datetime
+from datetime import datetime, timezone
 from sqlalchemy import (
-    String, Float, DateTime, ForeignKey, Index, Text, Integer
+    String, Float, DateTime, ForeignKey, Index, Text
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 from sqlalchemy.types import JSON
+
+
+def utc_now() -> datetime:
+    """Return timezone-aware UTC timestamp."""
+    return datetime.now(timezone.utc)
 
 
 class Base(DeclarativeBase):
@@ -26,7 +31,7 @@ class User(Base):
     email: Mapped[str] = mapped_column(String(255), unique=True, index=True, nullable=False)
     password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
     role: Mapped[str] = mapped_column(String(50), nullable=False, default="technician")  # "supervisor" | "technician"
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
 
     # Relationships
     tickets: Mapped[list["MaintenanceTicket"]] = relationship("MaintenanceTicket", back_populates="assignee")
@@ -43,7 +48,7 @@ class Asset(Base):
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="healthy")  # "healthy" | "warning" | "critical"
     predicted_failure_mode: Mapped[str] = mapped_column(String(50), nullable=False, default="Nominal — No Fault")
     estimated_rul_hours: Mapped[float] = mapped_column(Float, nullable=False, default=500.0)
-    updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, onupdate=utc_now, nullable=False)
 
     # Relationships
     telemetry_logs: Mapped[list["TelemetryLog"]] = relationship("TelemetryLog", back_populates="asset", cascade="all, delete-orphan")
@@ -64,7 +69,7 @@ class TelemetryLog(Base):
     failure_prob: Mapped[float] = mapped_column(Float, nullable=False)
     shap_drivers: Mapped[dict | list | None] = mapped_column(JSON, nullable=True)
 
-    recorded_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False)
+    recorded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
 
     # Relationships
     asset: Mapped["Asset"] = relationship("Asset", back_populates="telemetry_logs")
@@ -87,7 +92,7 @@ class MaintenanceTicket(Base):
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="open")  # "open" | "in_progress" | "resolved"
     resolution_notes: Mapped[str | None] = mapped_column(Text, nullable=True)
 
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
 
     # Relationships
     asset: Mapped["Asset"] = relationship("Asset", back_populates="tickets")

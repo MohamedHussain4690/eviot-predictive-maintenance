@@ -1,8 +1,8 @@
 """
 FastAPI REST endpoints for EV fleet asset management, real-time predictions, simulation, batch CSV scoring, and maintenance tickets.
 """
+import asyncio
 import io
-import csv
 import pandas as pd
 import numpy as np
 from typing import List
@@ -12,14 +12,21 @@ from sqlalchemy.future import select
 from sqlalchemy.orm import selectinload
 from sqlalchemy import desc
 
+from app.auth import create_access_token, get_current_user, verify_password
 from app.db.session import get_db
 from app.db.models import Asset, TelemetryLog, MaintenanceTicket, User
 from app.schemas.telemetry import (
-    TelemetryInput, PredictionResponse, TicketUpdate, TicketResponse
+    TelemetryInput,
+    PredictionResponse,
+    TicketUpdate,
+    TicketResponse,
+    LoginRequest,
+    AuthTokenResponse,
+    AuthUserInfo,
 )
 from app.services.predictor import predictor
 from app.services.simulator import simulator
-from ml.features import RAW_FEATURE_COLS
+from ml.features import RAW_FEATURE_COLS, ENGINEERED_FEATURE_COLS
 
 router = APIRouter(prefix="/api/v1", tags=["Predictive Maintenance API"])
 
@@ -28,10 +35,33 @@ router = APIRouter(prefix="/api/v1", tags=["Predictive Maintenance API"])
 async def health_check():
     """Health check endpoint returning loaded model metrics."""
     return {
-        "status": "healthy",
+        "status": "healthy" if predictor.is_loaded else "degraded",
         "model_loaded": predictor.is_loaded,
         "metrics": predictor.metrics
     }
+
+
+@router.post("/auth/login", response_model=AuthTokenResponse)
+async def login(credentials: LoginRequest, db: AsyncSession = Depends(get_db)):
+    """Authenticate a fleet user and issue a signed HS256 bearer token."""
+    res = await db.execute(select(User).where(User.email == credentials.email))
+    user = res.scalar_one_or_none()
+    if user is None or not verify_password(credentials.password, user.password_hash):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid email or password",
+        )
+    token = create_access_token(user.id, user.email, user.role)
+    return AuthTokenResponse(
+        access_token=token,
+        user=AuthUserInfo(id=user.id, email=user.email, role=user.role),
+    )
+
+
+@router.get("/auth/me", response_model=AuthUserInfo)
+async def get_me(current_user: User = Depends(get_current_user)):
+    """Return the authenticated user's profile and RBAC role."""
+    return AuthUserInfo(id=current_user.id, email=current_user.email, role=current_user.role)
 
 
 @router.get("/assets", response_model=List[dict])
@@ -95,7 +125,7 @@ async def predict_telemetry(telemetry: TelemetryInput, db: AsyncSession = Depend
     Validate telemetry input, run ML inference + SHAP explainability, persist log,
     update asset state, and auto-create maintenance ticket if failure probability >= 0.70.
     """
-    prediction = predictor.predict(telemetry)
+    prediction = await asyncio.to_thread(predictor.predict, telemetry)
 
     asset_res = await db.execute(select(Asset).where(Asset.asset_code == telemetry.asset_code))
     asset = asset_res.scalar_one_or_none()
@@ -201,17 +231,8 @@ def _format_batch_driver(feat_name: str, val: float, is_risky: bool) -> str:
     return f"{arrow} {label} ({val:.1f}{unit})"
 
 
-@router.post("/predict/batch")
-async def predict_batch(file: UploadFile = File(...), db: AsyncSession = Depends(get_db)):
-    """Accept a CSV upload (up to 50MB), normalize columns, score all rows, and return full fleet results."""
-    try:
-        contents = await file.read()
-    except Exception as e:
-        raise HTTPException(status_code=400, detail=f"Failed to read uploaded file: {e}")
-
-    if len(contents) > MAX_BATCH_CSV_BYTES:
-        raise HTTPException(status_code=413, detail="CSV file exceeds maximum 50MB upload limit")
-
+def _score_batch_csv_sync(contents: bytes) -> dict:
+    """CPU-bound CSV parsing, schema validation, batch ML scoring, and SHAP driver extraction."""
     try:
         df = pd.read_csv(io.BytesIO(contents))
     except Exception as e:
@@ -238,22 +259,32 @@ async def predict_batch(file: UploadFile = File(...), db: AsyncSession = Depends
     if total_rows == 0:
         raise HTTPException(status_code=400, detail="CSV file is empty")
 
+    # Require all core telemetry columns (only inverter_efficiency_pct may be derived from battery_soh_pct)
+    required_cols = [c for c in RAW_FEATURE_COLS if c != 'inverter_efficiency_pct']
+    missing_cols = [c for c in required_cols if c not in df.columns]
+    if missing_cols:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Missing required CSV sensor columns: {', '.join(missing_cols)}"
+        )
+
     # Normalize 0-1 decimal percentages to 0-100 if Kaggle-scaled
     for pct_col in ('battery_soh_pct', 'battery_soc_pct', 'brake_pad_wear_pct'):
-        if pct_col in df.columns:
-            numeric_col = pd.to_numeric(df[pct_col], errors='coerce')
-            if numeric_col.max() <= 1.0:
-                numeric_col = numeric_col * 100.0
-            df[pct_col] = numeric_col
+        numeric_col = pd.to_numeric(df[pct_col], errors='coerce')
+        if numeric_col.isna().any():
+            raise HTTPException(status_code=422, detail=f"Invalid or missing numeric values in column '{pct_col}'")
+        if numeric_col.max() <= 1.0:
+            numeric_col = numeric_col * 100.0
+        df[pct_col] = numeric_col
 
-    if 'inverter_efficiency_pct' not in df.columns and 'battery_soh_pct' in df.columns:
+    if 'inverter_efficiency_pct' not in df.columns:
         df['inverter_efficiency_pct'] = 95.0 - (100.0 - df['battery_soh_pct']) * 0.3
 
     for col in RAW_FEATURE_COLS:
-        if col not in df.columns:
-            df[col] = 50.0 if 'pct' in col else 100.0
-        else:
-            df[col] = pd.to_numeric(df[col], errors='coerce').fillna(50.0 if 'pct' in col else 100.0)
+        numeric_col = pd.to_numeric(df[col], errors='coerce')
+        if numeric_col.isna().any():
+            raise HTTPException(status_code=422, detail=f"Invalid or missing numeric values in column '{col}'")
+        df[col] = numeric_col
 
     X_batch = df[RAW_FEATURE_COLS]
 
@@ -285,10 +316,7 @@ async def predict_batch(file: UploadFile = File(...), db: AsyncSession = Depends
                 shap_matrix = shap_values[1]
             else:
                 shap_matrix = shap_values
-            feature_names = RAW_FEATURE_COLS + [
-                'thermal_delta_c', 'cycle_soh_degradation_ratio', 'mechanical_power_kw',
-                'torque_rpm_stress_index', 'wear_velocity_per_1k_km', 'vibration_zscore'
-            ]
+            feature_names = RAW_FEATURE_COLS + ENGINEERED_FEATURE_COLS
             for idx in range(total_rows):
                 row_shap = shap_matrix[idx]
                 top_idx = int(np.argmax(np.abs(row_shap[:len(feature_names)])))
@@ -376,7 +404,6 @@ async def predict_batch(file: UploadFile = File(...), db: AsyncSession = Depends
         "avg_rul_hours": round(avg_rul, 1),
         "results": all_results,
         "alerts": alerts,
-        # Backwards-compatible summary fields
         "totalRows": total_rows,
         "criticalAlerts": critical_count,
         "warningCount": warning_count,
@@ -384,6 +411,20 @@ async def predict_batch(file: UploadFile = File(...), db: AsyncSession = Depends
         "avgFleetRul": round(avg_rul, 1),
         "highRiskAssets": alerts[:25],
     }
+
+
+@router.post("/predict/batch")
+async def predict_batch(file: UploadFile = File(...), db: AsyncSession = Depends(get_db)):
+    """Accept a CSV upload (up to 50MB), validate required columns, and score all rows off the event loop."""
+    try:
+        contents = await file.read()
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=f"Failed to read uploaded file: {e}")
+
+    if len(contents) > MAX_BATCH_CSV_BYTES:
+        raise HTTPException(status_code=413, detail="CSV file exceeds maximum 50MB upload limit")
+
+    return await asyncio.to_thread(_score_batch_csv_sync, contents)
 
 
 @router.post("/simulate/tick")
@@ -394,10 +435,11 @@ async def simulate_tick(asset_code: str = None, force_warning: bool = False, db:
     existing_asset = asset_res.scalar_one_or_none()
     current_odometer = existing_asset.odometer_km if existing_asset else None
 
-    telemetry = simulator.generate_tick(
+    telemetry = await asyncio.to_thread(
+        simulator.generate_tick,
         asset_code=target_code,
         force_warning=force_warning,
-        current_odometer_km=current_odometer
+        current_odometer_km=current_odometer,
     )
     prediction = await predict_telemetry(telemetry, db)
     return {
@@ -446,8 +488,19 @@ async def list_tickets(status_filter: str = None, db: AsyncSession = Depends(get
 
 
 @router.patch("/tickets/{ticket_id}", response_model=TicketResponse)
-async def update_ticket(ticket_id: str, update: TicketUpdate, db: AsyncSession = Depends(get_db)):
-    """Role-gated ticket update endpoint (assign or resolve tickets)."""
+async def update_ticket(
+    ticket_id: str,
+    update: TicketUpdate,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Server-enforced RBAC ticket update endpoint (supervisor assignment, technician/supervisor status updates)."""
+    if update.assigned_to is not None and current_user.role != "supervisor":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only supervisors can assign maintenance tickets",
+        )
+
     ticket_res = await db.execute(
         select(MaintenanceTicket)
         .options(selectinload(MaintenanceTicket.asset))

@@ -29,7 +29,7 @@ from sklearn.metrics import (
     mean_absolute_error,
     mean_squared_error
 )
-from sklearn.model_selection import train_test_split
+from sklearn.model_selection import train_test_split, GroupShuffleSplit
 from sklearn.pipeline import Pipeline
 
 # Try importing XGBoost and LightGBM (optional dependencies)
@@ -85,19 +85,26 @@ def main():
     y_failure = df['failure_within_48h']
     y_mode = df['failure_mode']
     y_rul = df['rul_hours']
+    groups = df['asset_code'] if 'asset_code' in df.columns else None
 
-    # LEAK-FREE SPLIT: Split BEFORE fitting any transformers
-    X_train, X_test, y_failure_train, y_failure_test = train_test_split(
-        X, y_failure, test_size=0.2, random_state=42, stratify=y_failure
-    )
-
-    # Also split for failure mode and RUL (same indices)
-    _, _, y_mode_train, y_mode_test = train_test_split(
-        X, y_mode, test_size=0.2, random_state=42, stratify=y_failure
-    )
-    _, _, y_rul_train, y_rul_test = train_test_split(
-        X, y_rul, test_size=0.2, random_state=42, stratify=y_failure
-    )
+    # LEAK-FREE GROUPED SPLIT: Split by vehicle asset_code BEFORE fitting any transformers
+    if groups is not None and groups.nunique() >= 5:
+        splitter = GroupShuffleSplit(n_splits=1, test_size=0.2, random_state=42)
+        train_idx, test_idx = next(splitter.split(X, y_failure, groups=groups))
+        X_train, X_test = X.iloc[train_idx], X.iloc[test_idx]
+        y_failure_train, y_failure_test = y_failure.iloc[train_idx], y_failure.iloc[test_idx]
+        y_mode_train, y_mode_test = y_mode.iloc[train_idx], y_mode.iloc[test_idx]
+        y_rul_train, y_rul_test = y_rul.iloc[train_idx], y_rul.iloc[test_idx]
+    else:
+        X_train, X_test, y_failure_train, y_failure_test = train_test_split(
+            X, y_failure, test_size=0.2, random_state=42, stratify=y_failure
+        )
+        _, _, y_mode_train, y_mode_test = train_test_split(
+            X, y_mode, test_size=0.2, random_state=42, stratify=y_failure
+        )
+        _, _, y_rul_train, y_rul_test = train_test_split(
+            X, y_rul, test_size=0.2, random_state=42, stratify=y_failure
+        )
 
     print(f"Train: {len(X_train)} | Test: {len(X_test)}")
 

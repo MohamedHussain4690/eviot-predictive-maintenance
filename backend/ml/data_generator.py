@@ -8,7 +8,7 @@ from pathlib import Path
 from datetime import datetime, timedelta
 
 
-def load_or_generate_data(seed=42):
+def load_or_generate_data(seed=42, nrows=None):
     """
     Load EVIoT-PredictiveMaint CSV from backend/data/ or generate synthetic dataset.
 
@@ -23,10 +23,11 @@ def load_or_generate_data(seed=42):
     csv_files = list(data_dir.glob('*.csv')) if data_dir.exists() else []
 
     if csv_files:
-        df = pd.read_csv(csv_files[0])
+        df = pd.read_csv(csv_files[0], nrows=nrows)
         return _normalize_to_canonical_schema(df)
     else:
-        return _generate_synthetic_data(seed=seed)
+        n_samples = min(15000, nrows) if nrows is not None else 15000
+        return _generate_synthetic_data(seed=seed, n_samples=n_samples)
 
 
 def _normalize_to_canonical_schema(df):
@@ -153,18 +154,18 @@ def _generate_synthetic_data(seed=42, n_samples=15000):
     """
     np.random.seed(seed)
 
-    # Fleet identifiers (50 vehicles, 300 samples each)
+    # Fleet identifiers (50 vehicles, evenly distributed)
     n_vehicles = 50
-    samples_per_vehicle = n_samples // n_vehicles
+    samples_per_vehicle = max(1, n_samples // n_vehicles)
     asset_codes = [f'EV-FLT-{101+i:03d}' for i in range(n_vehicles)]
 
     data = []
     base_time = datetime(2026, 1, 1)
 
     for vehicle_idx, asset_code in enumerate(asset_codes):
-        # Vehicle-specific baseline health (some vehicles are more degraded)
-        vehicle_health = np.random.uniform(0.7, 1.0)
-        base_odometer = np.random.uniform(5000, 80000)
+        # Vehicle-specific baseline health and mileage (include high-mileage tail)
+        vehicle_health = np.random.uniform(0.65, 1.0)
+        base_odometer = np.random.uniform(5000, 110000)
 
         for sample_idx in range(samples_per_vehicle):
             # Time progression

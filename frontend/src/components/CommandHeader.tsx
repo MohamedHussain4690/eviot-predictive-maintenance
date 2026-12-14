@@ -5,7 +5,9 @@ import { getRiskTier } from '../lib/risk';
 
 interface CommandHeaderProps {
   assets: Asset[];
-  modelPrAuc?: number;
+  modelPrAuc?: number | null;
+  modelLoaded?: boolean;
+  isTicking?: boolean;
   role: 'supervisor' | 'technician';
   onRoleChange: (role: 'supervisor' | 'technician') => void;
   onStreamTick: (forceWarning?: boolean) => void;
@@ -16,7 +18,9 @@ interface CommandHeaderProps {
 
 export const CommandHeader: React.FC<CommandHeaderProps> = ({
   assets,
-  modelPrAuc = 0.9968,
+  modelPrAuc = null,
+  modelLoaded = false,
+  isTicking = false,
   role,
   onRoleChange,
   onStreamTick,
@@ -44,9 +48,13 @@ export const CommandHeader: React.FC<CommandHeaderProps> = ({
         </div>
 
         <div className="hidden md:flex items-center gap-1.5 text-[10px] 2xl:text-[11px] font-mono px-2 py-1 bg-[#18191D] border border-white/10 rounded whitespace-nowrap shrink-0">
-          <span className="text-emerald-400 font-semibold">XGBOOST</span>
+          <span className={`font-semibold ${modelLoaded ? 'text-emerald-400' : 'text-amber-400'}`}>
+            {modelLoaded ? 'XGBOOST' : 'STUB MODE'}
+          </span>
           <span className="text-white/30">|</span>
-          <span className="text-white/80">PR-AUC {modelPrAuc.toFixed(4)}</span>
+          <span className="text-white/80">
+            {modelPrAuc != null ? `PR-AUC ${modelPrAuc.toFixed(4)}` : 'PR-AUC N/A'}
+          </span>
         </div>
       </div>
 
@@ -121,10 +129,11 @@ export const CommandHeader: React.FC<CommandHeaderProps> = ({
         {/* Manual Tick Button */}
         <button
           onClick={() => onStreamTick(false)}
-          className="flex items-center gap-1 bg-white text-[#111214] hover:bg-white/90 font-mono text-[10px] 2xl:text-[11px] font-bold px-2.5 py-1.5 rounded-lg shadow-sm transition-all cursor-pointer whitespace-nowrap shrink-0"
+          disabled={isTicking}
+          className="flex items-center gap-1 bg-white text-[#111214] hover:bg-white/90 font-mono text-[10px] 2xl:text-[11px] font-bold px-2.5 py-1.5 rounded-lg shadow-sm transition-all cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-60 disabled:cursor-not-allowed"
         >
           <Play className="w-3 h-3 fill-current shrink-0" />
-          <span>STREAM TICK</span>
+          <span>{isTicking ? 'SCORING...' : 'STREAM TICK'}</span>
         </button>
       </div>
     </header>

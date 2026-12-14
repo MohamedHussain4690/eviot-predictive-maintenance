@@ -6,6 +6,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker, AsyncSession
 
 from app.main import app
+from app.auth import hash_password
 from app.db.session import get_db, Base
 from app.db.models import Asset, User
 from app.services.predictor import predictor
@@ -46,12 +47,12 @@ def setup_db():
             )
             supervisor = User(
                 email="supervisor@eviot.io",
-                password_hash="hash",
+                password_hash=hash_password("supervisor123"),
                 role="supervisor"
             )
             tech = User(
                 email="tech@eviot.io",
-                password_hash="hash",
+                password_hash=hash_password("tech123"),
                 role="technician"
             )
             session.add_all([asset, supervisor, tech])
@@ -66,11 +67,13 @@ def setup_db():
 
 
 def test_health_endpoint():
+    predictor.load_artifacts()
     client = TestClient(app)
     response = client.get("/api/v1/health")
     assert response.status_code == 200
     data = response.json()
     assert data["status"] == "healthy"
+    assert data["model_loaded"] is True
     assert "metrics" in data
 
 
@@ -180,6 +183,18 @@ def test_predict_batch_csv():
     assert healthy_row["predicted_failure_mode"] == "Nominal — No Fault"
 
 
+def test_predict_batch_csv_rejects_missing_columns():
+    predictor.load_artifacts()
+    bad_csv = "asset_code,battery_soh_pct\nEV-FLT-101,85.0\n"
+    client = TestClient(app)
+    res = client.post(
+        "/api/v1/predict/batch",
+        files={"file": ("bad.csv", bad_csv.encode("utf-8"), "text/csv")},
+    )
+    assert res.status_code == 422
+    assert "Missing required CSV sensor columns" in res.json()["detail"]
+
+
 def test_simulate_tick_and_telemetry_history():
     predictor.load_artifacts()
     client = TestClient(app)
@@ -230,8 +245,33 @@ def test_tickets_lifecycle():
     assert users_res.status_code == 200
     tech = next(u for u in users_res.json() if u["email"] == "tech@eviot.io")
 
+    # 1. Unauthenticated PATCH must return 401
+    unauth_res = client.patch(
+        f"/api/v1/tickets/{ticket_id}",
+        json={"status": "in_progress"},
+    )
+    assert unauth_res.status_code == 401
+
+    # 2. Technician login: cannot assign tickets (403), but can update status
+    tech_login = client.post("/api/v1/auth/login", json={"email": "tech@eviot.io", "password": "tech123"})
+    assert tech_login.status_code == 200
+    tech_headers = {"Authorization": f"Bearer {tech_login.json()['access_token']}"}
+
+    forbid_res = client.patch(
+        f"/api/v1/tickets/{ticket_id}",
+        headers=tech_headers,
+        json={"assigned_to": tech["id"]},
+    )
+    assert forbid_res.status_code == 403
+
+    # 3. Supervisor login: can assign and resolve tickets (200)
+    sup_login = client.post("/api/v1/auth/login", json={"email": "supervisor@eviot.io", "password": "supervisor123"})
+    assert sup_login.status_code == 200
+    sup_headers = {"Authorization": f"Bearer {sup_login.json()['access_token']}"}
+
     patch_res = client.patch(
         f"/api/v1/tickets/{ticket_id}",
+        headers=sup_headers,
         json={"assigned_to": "tech@eviot.io", "status": "resolved", "resolution_notes": "Replaced coolant pump"},
     )
     assert patch_res.status_code == 200
