@@ -207,11 +207,6 @@ export async function inspectBatchRow(
 
 export async function promoteBatchVehicle(payload: {
   asset_code: string;
-  failure_probability: number;
-  predicted_failure_mode: string;
-  estimated_rul_hours: number;
-  shap_summary?: string;
-  shap_drivers?: ShapDriver[];
   telemetry: BatchTelemetrySnapshot;
 }): Promise<PromoteBatchResponse> {
   const res = await apiFetch(

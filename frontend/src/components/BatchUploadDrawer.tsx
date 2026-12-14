@@ -200,10 +200,10 @@ export const BatchUploadDrawer: React.FC<BatchUploadDrawerProps> = ({
     const sampleData = [
       { asset_code: 'EV-FLT-101', battery_soh_pct: 48, battery_soc_pct: 16, cell_temp_c: 55, ambient_temp_c: 26, charge_cycles: 1250, motor_temp_c: 66, motor_rpm: 3500, motor_torque_nm: 220, inverter_efficiency_pct: 80, vibration_rms_mms: 3.1, brake_pad_wear_pct: 50, tire_pressure_psi: 31, odometer_km: 125000 },
       { asset_code: 'EV-FLT-102', battery_soh_pct: 92, battery_soc_pct: 82, cell_temp_c: 29, ambient_temp_c: 23, charge_cycles: 140, motor_temp_c: 46, motor_rpm: 2400, motor_torque_nm: 140, inverter_efficiency_pct: 95, vibration_rms_mms: 1.3, brake_pad_wear_pct: 18, tire_pressure_psi: 34, odometer_km: 28000 },
-      { asset_code: 'EV-FLT-103', battery_soh_pct: 74, battery_soc_pct: 46, cell_temp_c: 57, ambient_temp_c: 28, charge_cycles: 520, motor_temp_c: 75, motor_rpm: 4000, motor_torque_nm: 245, inverter_efficiency_pct: 86, vibration_rms_mms: 4.5, brake_pad_wear_pct: 66, tire_pressure_psi: 30.5, odometer_km: 64000 },
+      { asset_code: 'EV-FLT-103', battery_soh_pct: 71, battery_soc_pct: 42, cell_temp_c: 59.5, ambient_temp_c: 28, charge_cycles: 620, motor_temp_c: 77.5, motor_rpm: 4100, motor_torque_nm: 250, inverter_efficiency_pct: 85, vibration_rms_mms: 5.05, brake_pad_wear_pct: 69, tire_pressure_psi: 30, odometer_km: 64000 },
       { asset_code: 'EV-FLT-104', battery_soh_pct: 94, battery_soc_pct: 88, cell_temp_c: 28, ambient_temp_c: 22, charge_cycles: 110, motor_temp_c: 44, motor_rpm: 2200, motor_torque_nm: 125, inverter_efficiency_pct: 95.5, vibration_rms_mms: 1.1, brake_pad_wear_pct: 14, tire_pressure_psi: 34.5, odometer_km: 21000 },
       { asset_code: 'EV-FLT-105', battery_soh_pct: 73, battery_soc_pct: 44, cell_temp_c: 76, ambient_temp_c: 40, charge_cycles: 460, motor_temp_c: 96, motor_rpm: 4300, motor_torque_nm: 265, inverter_efficiency_pct: 81, vibration_rms_mms: 3.8, brake_pad_wear_pct: 52, tire_pressure_psi: 31, odometer_km: 74000 },
-      { asset_code: 'EV-FLT-106', battery_soh_pct: 58, battery_soc_pct: 24, cell_temp_c: 50, ambient_temp_c: 26, charge_cycles: 1020, motor_temp_c: 64, motor_rpm: 3300, motor_torque_nm: 205, inverter_efficiency_pct: 84, vibration_rms_mms: 2.6, brake_pad_wear_pct: 45, tire_pressure_psi: 31.5, odometer_km: 98000 },
+      { asset_code: 'EV-FLT-106', battery_soh_pct: 56, battery_soc_pct: 20, cell_temp_c: 54, ambient_temp_c: 27, charge_cycles: 1080, motor_temp_c: 66, motor_rpm: 3400, motor_torque_nm: 215, inverter_efficiency_pct: 83, vibration_rms_mms: 2.8, brake_pad_wear_pct: 47, tire_pressure_psi: 31, odometer_km: 108000 },
       { asset_code: 'EV-FLT-107', battery_soh_pct: 62, battery_soc_pct: 24, cell_temp_c: 68, ambient_temp_c: 29, charge_cycles: 750, motor_temp_c: 84, motor_rpm: 4900, motor_torque_nm: 290, inverter_efficiency_pct: 80, vibration_rms_mms: 8.1, brake_pad_wear_pct: 88, tire_pressure_psi: 28, odometer_km: 108000 },
       { asset_code: 'EV-FLT-108', battery_soh_pct: 91, battery_soc_pct: 78, cell_temp_c: 30, ambient_temp_c: 24, charge_cycles: 170, motor_temp_c: 47, motor_rpm: 2500, motor_torque_nm: 145, inverter_efficiency_pct: 94.5, vibration_rms_mms: 1.5, brake_pad_wear_pct: 20, tire_pressure_psi: 33.8, odometer_km: 31000 },
     ];
@@ -260,24 +260,11 @@ export const BatchUploadDrawer: React.FC<BatchUploadDrawerProps> = ({
   };
 
   const handlePromoteVehicle = async (vehicle: BatchPredictionItem) => {
-    const drivers = vehicle.shap_drivers.length > 0
-      ? vehicle.shap_drivers
-      : (onDemandShap[vehicle.row_index] || []);
-    const shapSummary = drivers
-      .slice(0, 3)
-      .map((d) => `${d.feature}=${d.value} (${d.direction})`)
-      .join('; ');
-
     setDispatchingRows((prev) => ({ ...prev, [vehicle.row_index]: true }));
     setErrorMessage(null);
     try {
       const res = await promoteBatchVehicle({
         asset_code: vehicle.asset_code,
-        failure_probability: vehicle.failure_probability,
-        predicted_failure_mode: vehicle.predicted_failure_mode,
-        estimated_rul_hours: vehicle.estimated_rul_hours,
-        shap_summary: shapSummary || undefined,
-        shap_drivers: drivers,
         telemetry: vehicle.telemetry,
       });
       setDispatchedRows((prev) => ({ ...prev, [vehicle.row_index]: true }));

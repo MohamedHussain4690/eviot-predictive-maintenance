@@ -136,11 +136,6 @@ class BatchTelemetryPayload(BaseModel):
 
 
 class BatchTicketRequest(BaseModel):
-    """Payload to promote a selected batch CSV vehicle; risk & mode are recomputed server-side."""
+    """Payload to promote a selected batch CSV vehicle; risk, mode, RUL, and SHAP are computed server-side."""
     asset_code: str = Field(..., min_length=1, max_length=64)
-    failure_probability: Optional[float] = Field(None, ge=0.0, le=1.0)
-    predicted_failure_mode: Optional[str] = Field(None, min_length=1, max_length=64)
-    estimated_rul_hours: Optional[float] = Field(None, ge=0.0)
-    shap_summary: Optional[str] = None
-    shap_drivers: Optional[List[ShapDriver]] = None
     telemetry: BatchTelemetryPayload = Field(default_factory=BatchTelemetryPayload)

@@ -56,53 +56,53 @@ Commercial electric delivery vans (`EV-FLT-101`–`EV-FLT-108`) face high operat
 ## 4. Model Benchmarks & Error Analysis
 
 All metrics below are directly recorded in [`backend/ml/artifacts/model_metrics.json`](backend/ml/artifacts/model_metrics.json) and [`backend/ml/artifacts/error_analysis_report.json`](backend/ml/artifacts/error_analysis_report.json) using a **3-way 60% / 20% / 20% vehicle-grouped split** (`GroupShuffleSplit` by `asset_code` over `30,000` longitudinal trajectories):
-- **Train Split (`18,000` rows):** Fits all models and computes hazard calibration parameters (`anchor = 4.284`) strictly inside the training fold.
+- **Train Split (`18,000` rows):** Fits all models and computes hazard calibration parameters (`anchor = 4.977`) strictly inside the training fold.
 - **Validation Split (`6,000` rows):** Performs model family selection (`XGBClassifier` vs. `LGBMClassifier` vs. `LogisticRegression`).
-- **Untouched Test Holdout (`6,000` rows, `13.83%` positive rate):** Computes final reported accuracy, calibration, RUL residuals, and operating slice metrics.
+- **Untouched Test Holdout (`6,000` rows, `19.45%` positive rate):** Computes final reported accuracy, calibration, RUL residuals, and operating slice metrics.
 
 ### Trained Artifact Summary
 
 | Task | Model Family | Holdout Test Performance |
 | :--- | :--- | :--- |
-| **48h Failure Classification** | `XGBClassifier` | **PR-AUC:** `0.9127` \| **ROC-AUC:** `0.9800` \| **F1:** `0.8151` \| **Brier:** `0.0349` \| **10-Bin ECE:** `0.0054` |
-| **Remaining Useful Life (RUL)** | `LGBMRegressor` | **Overall MAE:** `27.19 hrs` (displayed rounded to `5h` with `±27h MAE`) \| **Critical (`< 50h`) MAE:** `23.55 hrs` (RMSE `47.53 hrs`) \| **Healthy (`>= 50h`) MAE:** `27.79 hrs` (RMSE `35.31 hrs`) |
+| **48h Failure Classification** | `XGBClassifier` | **PR-AUC:** `0.9504` \| **ROC-AUC:** `0.9866` \| **F1:** `0.8598` \| **Brier:** `0.0372` \| **10-Bin ECE:** `0.0114` |
+| **Remaining Useful Life (RUL)** | `LGBMRegressor` | **Overall MAE:** `30.48 hrs` (displayed rounded to `5h` with `±30h MAE`) \| **Critical (`< 50h`) MAE:** `19.11 hrs` (RMSE `34.49 hrs`) \| **Healthy (`>= 50h`) MAE:** `33.31 hrs` (RMSE `55.67 hrs`) |
 | **Failure Mode Attribution** | `RandomForestClassifier` | Balanced multi-class (`Healthy`, `Battery`, `Thermal`, `Drivetrain`) with probability & SHAP-backed non-healthy fallback when risk `>= 40%` |
 
-> **Honest Scope & Simulation Disclosure:** Both training (`ml/train.py`) and live fleet telemetry serving read from the single unified stochastic vehicle trajectory distribution in [`backend/ml/data_generator.py`](backend/ml/data_generator.py) (`300` vehicles × `100` steps across `5k–145k km`, `-10°C..42°C` ambient, and `0.4–9.8 mm/s` ISO vibration), eliminating training-serving distribution skew while modeling unobserved latent defect state + stochastic route shocks. Reported benchmarks therefore evaluate **calibrated synthetic hazard & reliability recovery**, not field breakdown telemetry.
+> **Honest Scope & Simulation Disclosure:** These targets are synthetic 48-hour failure outcomes generated from a deterministic physical sensor-stress formula plus stochastic latent-defect and route-shock noise (`std = 0.24` each)—not real field breakdown logs. Both training (`ml/train.py`) and live telemetry serving share [`backend/ml/data_generator.py`](backend/ml/data_generator.py) (`300` vehicles × `100` steps covering `5k–145k km` odometer, `25–1,350` charge cycles, `-10°C..42°C` ambient, and `0.4–9.8 mm/s` ISO vibration), eliminating train–serve skew while measuring how accurately the ensemble recovers the calibrated hazard curve under unobserved operational noise.
 
 ### Probability Calibration & Risk Tier Spread
 
 - **Holdout Test Risk Tier Spread & Per-Tier Calibration:**
-  * **`HEALTHY (< 0.40)`:** `86.4%` (`5,183` rows) · mean predicted `0.0297` vs. empirical failure rate `0.0291`
-  * **`WARNING (0.40–0.69)`:** `3.7%` (`224` rows) · mean predicted `0.5631` vs. empirical failure rate `0.5804`
-  * **`CRITICAL (>= 0.70)`:** `9.9%` (`593` rows) · mean predicted `0.9242` vs. empirical failure rate `0.9258`
-- **10-Bin Reliability Curve (`Brier = 0.0349`, `ECE = 0.0054`):**
-  * `0.0–0.1`: `4,684` rows · mean `0.0099` vs. empirical `0.0096`
-  * `0.1–0.2`: `251` rows · mean `0.1450` vs. empirical `0.1235`
-  * `0.2–0.3`: `145` rows · mean `0.2444` vs. empirical `0.2207`
-  * `0.3–0.4`: `103` rows · mean `0.3475` vs. empirical `0.4175`
-  * `0.4–0.5`: `57` rows · mean `0.4550` vs. empirical `0.5439`
-  * `0.5–0.6`: `79` rows · mean `0.5509` vs. empirical `0.5316`
-  * `0.6–0.7`: `88` rows · mean `0.6441` vs. empirical `0.6477`
-  * `0.7–0.8`: `72` rows · mean `0.7443` vs. empirical `0.6944`
-  * `0.8–0.9`: `104` rows · mean `0.8543` vs. empirical `0.8654`
-  * `0.9–1.0`: `417` rows · mean `0.9727` vs. empirical `0.9808`
+  * **`HEALTHY (< 0.40)`:** `80.8%` (`4,845` rows) · mean predicted `0.0252` vs. empirical failure rate `0.0328`
+  * **`WARNING (0.40–0.69)`:** `3.4%` (`201` rows) · mean predicted `0.5534` vs. empirical failure rate `0.5970`
+  * **`CRITICAL (>= 0.70)`:** `15.9%` (`954` rows) · mean predicted `0.9489` vs. empirical failure rate `0.9308`
+- **10-Bin Reliability Curve (`Brier = 0.0372`, `ECE = 0.0114`):** Note that `73.8%` (`4,426 / 6,000`) of holdout predictions fall in the `0.0–0.1` quiet bin, which dominates sample-weighted ECE; per-tier calibration (`WARNING` and `CRITICAL`) is therefore shown alongside ECE above to audit active-risk calibration directly:
+  * `0.0–0.1`: `4,426` rows · mean `0.0067` vs. empirical `0.0081`
+  * `0.1–0.2`: `199` rows · mean `0.1439` vs. empirical `0.2362`
+  * `0.2–0.3`: `130` rows · mean `0.2471` vs. empirical `0.3538`
+  * `0.3–0.4`: `90` rows · mean `0.3496` vs. empirical `0.3333`
+  * `0.4–0.5`: `75` rows · mean `0.4478` vs. empirical `0.5600`
+  * `0.5–0.6`: `46` rows · mean `0.5548` vs. empirical `0.5870`
+  * `0.6–0.7`: `80` rows · mean `0.6516` vs. empirical `0.6375`
+  * `0.7–0.8`: `67` rows · mean `0.7502` vs. empirical `0.6716`
+  * `0.8–0.9`: `121` rows · mean `0.8534` vs. empirical `0.8099`
+  * `0.9–1.0`: `766` rows · mean `0.9814` vs. empirical `0.9726`
 
 ### Decision Threshold Calibration
 
 | Threshold | Operational Role | Precision | Recall | F1 | False Negative Rate | Confusion Matrix (`TN / FP / FN / TP`) |
 | :---: | :--- | :---: | :---: | :---: | :---: | :--- |
-| **`0.40`** | `WARNING` Early-Warning Trigger | `0.8311` | **`0.8181`** | `0.8245` | **`0.1819`** | `5032 / 138 / 151 / 679` |
-| **`0.50`** | Balanced Classification | `0.8526` | `0.7807` | **`0.8151`** | `0.2193` | `5058 / 112 / 182 / 648` |
-| **`0.70`** | `CRITICAL` & Auto-Ticket Trigger | **`0.9258`** | `0.6614` | `0.7716` | `0.3386` | `5126 / 44 / 281 / 549` |
+| **`0.40`** | `WARNING` Early-Warning Trigger | `0.8727` | **`0.8638`** | **`0.8682`** | **`0.1362`** | `4686 / 147 / 159 / 1008` |
+| **`0.50`** | Balanced Classification | `0.8944` | `0.8278` | `0.8598` | `0.1722` | `4719 / 114 / 201 / 966` |
+| **`0.70`** | `CRITICAL` & Auto-Ticket Trigger | **`0.9308`** | `0.7609` | `0.8373` | `0.2391` | `4767 / 66 / 279 / 888` |
 
 ### Operating-Condition Slice Audit
 
-- **`aged_battery (soh < 75%)`:** `1,566` samples — **PR-AUC `0.9566`**, **Recall `0.8617`**
-- **`elevated_motor_heat (motor_temp > 70°C)`:** `2,144` samples — **PR-AUC `0.9134`**, **Recall `0.7965`**
-- **`high_ambient_heat (ambient_temp >= 30°C)`:** `1,083` samples — **PR-AUC `0.9155`**, **Recall `0.8144`**
-- **`high_vibration (vibration >= 4.0 mm/s)`:** `1,199` samples — **PR-AUC `0.9575`**, **Recall `0.8342`**
-- **`high_mileage (odometer >= 90,000 km)`:** `758` samples — **PR-AUC `0.9824`**, **Recall `0.9272`**
+- **`aged_battery (soh < 75%)`:** `842` samples — **PR-AUC `0.9576`**, **Recall `0.8448`**
+- **`elevated_motor_heat (motor_temp > 70°C)`:** `2,176` samples — **PR-AUC `0.9493`**, **Recall `0.8522`**
+- **`high_ambient_heat (ambient_temp >= 30°C)`:** `1,046` samples — **PR-AUC `0.9593`**, **Recall `0.8750`**
+- **`high_vibration (vibration >= 4.0 mm/s)`:** `1,200` samples — **PR-AUC `0.9799`**, **Recall `0.8860`**
+- **`high_mileage (odometer >= 90,000 km)`:** `2,466` samples — **PR-AUC `0.9666`**, **Recall `0.8614`**
 
 ---
 

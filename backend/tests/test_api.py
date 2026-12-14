@@ -169,18 +169,19 @@ def test_predict_batch_csv_rejects_excessive_rows(monkeypatch):
 
 
 def test_promote_batch_vehicle_ignores_forged_client_risk():
+    from app.schemas.telemetry import BatchTicketRequest
+
+    assert set(BatchTicketRequest.model_fields.keys()) == {"asset_code", "telemetry"}
     predictor.load_artifacts()
     client = TestClient(app)
     headers = _auth_headers(client, "supervisor")
-    # Send healthy sensors alongside forged failure_probability=0.99
+    # Promote healthy sensors with an unexpected client risk field to confirm server-side scoring ignores it
     res = client.post(
         "/api/v1/fleet/promote-batch-vehicle",
         headers=headers,
         json={
             "asset_code": "EV-FLT-399",
             "failure_probability": 0.99,
-            "predicted_failure_mode": "Thermal",
-            "estimated_rul_hours": 1.0,
             "telemetry": {
                 "battery_soh_pct": 95.0,
                 "battery_soc_pct": 85.0,

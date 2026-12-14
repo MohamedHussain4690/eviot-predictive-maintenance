@@ -96,3 +96,28 @@ def test_mlflow_experiment_tracking_created(tmp_path):
 
     runs = mlflow.search_runs(experiment_ids=[experiment.experiment_id])
     assert len(runs) >= 1, "Expected at least 1 logged MLflow run"
+
+
+def test_model_tracks_generator_label():
+    """Verify live simulator trajectories track expected generator hazard probabilities within 0.10 MAE."""
+    import numpy as np
+    from ml.data_generator import compute_expected_failure_prob, load_and_three_way_split_data
+    from ml.features import RAW_FEATURE_COLS
+    from app.services.predictor import PredictorService
+    from app.services.simulator import TelemetrySimulator
+
+    _, _, _, _, _, _, _, _, _, _, _, _, _, train_anchor = load_and_three_way_split_data(RAW_FEATURE_COLS)
+    service = PredictorService()
+    service.load_artifacts()
+    assert service.is_loaded is True
+
+    sim = TelemetrySimulator()
+    ticks = [sim.generate_tick() for _ in range(300)]
+    ticks_df = pd.DataFrame([t.model_dump() for t in ticks])
+    preds = np.array([service.predict(t).failure_probability for t in ticks])
+    expected_probs = compute_expected_failure_prob(ticks_df, anchor=train_anchor)
+
+    mean_abs_diff = float(np.mean(np.abs(preds - expected_probs)))
+    assert mean_abs_diff < 0.10, f"Model-simulator probability drift {mean_abs_diff:.4f} >= 0.10"
+    assert (preds < 0.40).any(), "Expected HEALTHY ticks across 300-tick simulation"
+    assert (preds >= 0.70).any(), "Expected CRITICAL ticks across aging trajectories"

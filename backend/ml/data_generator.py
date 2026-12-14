@@ -1,8 +1,8 @@
 """
 EVIoT-PredictiveMaint (2026) unified longitudinal EV trajectory generator & 3-way splitter.
 All model artifacts train on one unified physical operating envelope (lifetime odometer_km 5k-145k km,
-ambient -10°C..42°C, ISO vibration 0.4-9.8 mm/s), eliminating Kaggle CSV vs. live-serving skew,
-and computing hazard anchors strictly on training groups before 3-way holdout evaluation.
+charge cycles 25-1,350, ambient -10°C..42°C, ISO vibration 0.4-9.8 mm/s), eliminating Kaggle CSV
+vs. live-serving skew and computing hazard anchors strictly on training groups before 3-way holdout evaluation.
 """
 from pathlib import Path
 from datetime import datetime, timedelta
@@ -57,6 +57,15 @@ def _compute_observed_hazard(df: pd.DataFrame) -> tuple[np.ndarray, np.ndarray, 
     )
     obs_hazard = thermal_stress + battery_stress + mechanical_stress + interaction_stress
     return obs_hazard, thermal_stress, battery_stress, mechanical_stress
+
+
+def compute_expected_failure_prob(df: pd.DataFrame, anchor: float = DEFAULT_HAZARD_ANCHOR) -> np.ndarray:
+    """Compute Bayes-optimal expected 48h failure probability given observed features & noise scale."""
+    obs_hazard, _, _, _ = _compute_observed_hazard(df)
+    # Latent defect + route shock variance = 0.24^2 + 0.24^2 = 0.1152 -> logistic attenuation factor
+    effective_slope = 2.7 / np.sqrt(1.0 + (np.pi * (2.7 ** 2) * (0.24 ** 2 + 0.24 ** 2)) / 8.0)
+    logit = effective_slope * (obs_hazard - anchor)
+    return 1.0 / (1.0 + np.exp(-np.clip(logit, -20.0, 20.0)))
 
 
 def _assign_horizon_targets(
@@ -122,9 +131,10 @@ def _generate_synthetic_feature_trajectories(seed: int = 42, n_samples: int = 30
     rows = []
     for v_idx in range(n_vehicles):
         asset_code = f'EV-FLT-{101 + v_idx:03d}'
-        base_odometer = float(rng.uniform(5000.0, 95000.0))
-        base_cycles = int(base_odometer / 175.0)
-        soh_offset = float(rng.uniform(-14.0, -4.0)) if (v_idx % 5 == 2) else float(rng.uniform(-2.0, 5.0))
+        base_odometer = float(rng.uniform(5000.0, 138000.0))
+        cycles_per_1000km = float(rng.uniform(5.0, 9.0))
+        base_cycles = int((base_odometer / 1000.0) * cycles_per_1000km)
+        soh_offset = float(rng.uniform(-16.0, -5.0)) if (v_idx % 5 == 2) else float(rng.uniform(-2.0, 4.0))
         drivetrain_wear_bias = float(rng.uniform(3.0, 5.2)) if (v_idx % 5 == 0) else 0.0
         thermal_cooling_bias = float(rng.uniform(10.0, 22.0)) if (v_idx % 5 == 1) else 0.0
         vehicle_vib_base = float(rng.uniform(0.5, 1.4))
@@ -138,9 +148,9 @@ def _generate_synthetic_feature_trajectories(seed: int = 42, n_samples: int = 30
             timestamp = base_time + timedelta(hours=step * 12)
             trip_km = float(rng.uniform(15.0, 120.0))
             odo = min(145000.0, odo + trip_km)
-            cycles += int(rng.random() < 0.65)
+            cycles += int(rng.random() < 0.70)
 
-            battery_soh = float(np.clip(97.0 - cycles * 0.048 + soh_offset + rng.normal(0, 1.2), 42.0, 100.0))
+            battery_soh = float(np.clip(98.5 - cycles * 0.024 + soh_offset + rng.normal(0, 1.2), 42.0, 100.0))
             battery_soc = float(rng.uniform(15.0, 95.0))
             ambient_temp = float(np.clip(rng.normal(20.0, 10.5), -10.0, 42.0))
             brake_wear = float(np.clip(brake_wear + trip_km * 0.0014 + rng.normal(0, 0.2), 8.0, 98.0))
