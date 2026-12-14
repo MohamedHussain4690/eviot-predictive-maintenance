@@ -7,7 +7,9 @@ from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker, Asyn
 
 from app.main import app
 from app.auth import hash_password
-from app.db.session import get_db, Base
+from app.api.routes import reset_login_rate_limiter
+from app.config import settings
+from app.db.session import get_db, Base, _seed_initial_users
 from app.db.models import Asset, User
 from app.services.predictor import predictor
 
@@ -59,7 +61,9 @@ def setup_db():
             await session.commit()
 
     asyncio.run(_init())
+    reset_login_rate_limiter()
     yield
+    reset_login_rate_limiter()
     async def _drop():
         async with test_engine.begin() as conn:
             await conn.run_sync(Base.metadata.drop_all)
@@ -109,6 +113,97 @@ def test_protected_routes_require_auth():
     demo_res = client.post("/api/v1/auth/demo-login", json={"role": "technician"})
     assert demo_res.status_code == 200
     assert demo_res.json()["user"]["role"] == "technician"
+
+
+def test_login_rate_limiting_enforced():
+    client = TestClient(app)
+    for _ in range(10):
+        r = client.post("/api/v1/auth/login", json={"email": "supervisor@eviot.io", "password": "wrong"})
+        assert r.status_code == 401
+    blocked = client.post("/api/v1/auth/login", json={"email": "supervisor@eviot.io", "password": "wrong"})
+    assert blocked.status_code == 429
+    assert "Retry-After" in blocked.headers
+
+
+def test_demo_users_not_seeded_when_demo_auth_disabled(monkeypatch):
+    import asyncio
+    from types import SimpleNamespace
+    from sqlalchemy.future import select
+
+    async def _run_isolated():
+        mem_engine = create_async_engine("sqlite+aiosqlite:///:memory:", echo=False, future=True)
+        MemSession = async_sessionmaker(mem_engine, class_=AsyncSession, expire_on_commit=False)
+        async with mem_engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+        async with MemSession() as sess:
+            prod_settings = SimpleNamespace(
+                enable_demo_auth=False,
+                bootstrap_supervisor_email="",
+                bootstrap_supervisor_password="",
+            )
+            await _seed_initial_users(sess, prod_settings)
+            users = (await sess.execute(select(User))).scalars().all()
+            assert users == []
+        await mem_engine.dispose()
+
+    asyncio.run(_run_isolated())
+
+
+def test_predict_batch_csv_rejects_excessive_rows(monkeypatch):
+    predictor.load_artifacts()
+    monkeypatch.setattr(settings, "max_batch_csv_rows", 2)
+    csv_3_rows = (
+        "asset_code,battery_soh_pct,cell_temp_c\n"
+        "A1,92,29\nA2,92,29\nA3,92,29\n"
+    )
+    client = TestClient(app)
+    headers = _auth_headers(client, "supervisor")
+    res = client.post(
+        "/api/v1/predict/batch",
+        headers=headers,
+        files={"file": ("too_many.csv", csv_3_rows.encode("utf-8"), "text/csv")},
+    )
+    assert res.status_code == 413
+    assert "row processing limit" in res.json()["detail"]
+
+
+def test_promote_batch_vehicle_ignores_forged_client_risk():
+    predictor.load_artifacts()
+    client = TestClient(app)
+    headers = _auth_headers(client, "supervisor")
+    # Send healthy sensors alongside forged failure_probability=0.99
+    res = client.post(
+        "/api/v1/fleet/promote-batch-vehicle",
+        headers=headers,
+        json={
+            "asset_code": "EV-FLT-399",
+            "failure_probability": 0.99,
+            "predicted_failure_mode": "Thermal",
+            "estimated_rul_hours": 1.0,
+            "telemetry": {
+                "battery_soh_pct": 95.0,
+                "battery_soc_pct": 85.0,
+                "cell_temp_c": 29.0,
+                "ambient_temp_c": 22.0,
+                "motor_temp_c": 42.0,
+                "motor_torque_nm": 130.0,
+                "motor_rpm": 2200.0,
+                "vibration_rms_mms": 1.4,
+                "brake_pad_wear_pct": 15.0,
+                "charge_cycles": 120,
+                "tire_pressure_psi": 34.0,
+                "inverter_efficiency_pct": 95.0,
+                "odometer_km": 22000.0,
+            },
+        },
+    )
+    assert res.status_code == 200
+    data = res.json()
+    assert data["asset"]["status"] == "healthy"
+    assert data["asset"]["current_risk_score"] < 0.40
+    assert data["asset"]["predicted_failure_mode"] == "Nominal — No Fault"
+    assert data["ticket_created"] is False
+    assert data["ticket"] is None
 
 
 def test_list_assets():

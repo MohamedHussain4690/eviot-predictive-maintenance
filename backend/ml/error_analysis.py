@@ -15,6 +15,8 @@ from sklearn.metrics import (
     recall_score,
     f1_score,
     average_precision_score,
+    roc_auc_score,
+    brier_score_loss,
     mean_absolute_error,
     mean_squared_error
 )
@@ -54,9 +56,55 @@ def run_error_analysis():
     rul_reg = joblib.load(artifacts_dir / 'rul_regressor.joblib')
 
     # -------------------------------------------------------------
-    # 2. Binary Classifier Error Breakdown (Thresholds 0.40, 0.50, 0.70)
+    # 2. Discrimination, Probability Calibration & Risk Tier Spread
     # -------------------------------------------------------------
     y_proba = failure_clf.predict_proba(X_val)[:, 1]
+    pr_auc_overall = average_precision_score(y_failure_val, y_proba)
+    roc_auc_overall = roc_auc_score(y_failure_val, y_proba)
+    brier = brier_score_loss(y_failure_val, y_proba)
+
+    bin_edges = np.linspace(0.0, 1.0, 6)
+    reliability_bins = []
+    ece = 0.0
+    for b_idx in range(len(bin_edges) - 1):
+        lo, hi = float(bin_edges[b_idx]), float(bin_edges[b_idx + 1])
+        if b_idx < len(bin_edges) - 2:
+            in_bin = (y_proba >= lo) & (y_proba < hi)
+        else:
+            in_bin = (y_proba >= lo) & (y_proba <= hi)
+        count = int(in_bin.sum())
+        if count > 0:
+            mean_pred = float(y_proba[in_bin].mean())
+            emp_rate = float(y_failure_val.iloc[in_bin].mean())
+            ece += (count / len(y_failure_val)) * abs(mean_pred - emp_rate)
+            reliability_bins.append({
+                "bin": f"{lo:.1f}-{hi:.1f}",
+                "count": count,
+                "mean_predicted_prob": round(mean_pred, 4),
+                "empirical_failure_rate": round(emp_rate, 4),
+            })
+        else:
+            reliability_bins.append({
+                "bin": f"{lo:.1f}-{hi:.1f}",
+                "count": 0,
+                "mean_predicted_prob": None,
+                "empirical_failure_rate": None,
+            })
+
+    healthy_count = int((y_proba < 0.40).sum())
+    warning_count = int(((y_proba >= 0.40) & (y_proba < 0.70)).sum())
+    critical_count = int((y_proba >= 0.70).sum())
+    risk_tier_distribution = {
+        "healthy_count": healthy_count,
+        "warning_count": warning_count,
+        "critical_count": critical_count,
+        "healthy_pct": round(healthy_count / len(y_failure_val), 4),
+        "warning_pct": round(warning_count / len(y_failure_val), 4),
+        "critical_pct": round(critical_count / len(y_failure_val), 4),
+    }
+
+    print(f"\nOverall PR-AUC={pr_auc_overall:.4f} | ROC-AUC={roc_auc_overall:.4f} | Brier={brier:.4f} | ECE={ece:.4f}")
+    print(f"Risk Tiers: HEALTHY={healthy_count} ({risk_tier_distribution['healthy_pct']:.1%}) | WARNING={warning_count} ({risk_tier_distribution['warning_pct']:.1%}) | CRITICAL={critical_count} ({risk_tier_distribution['critical_pct']:.1%})")
 
     thresholds = [0.40, 0.50, 0.70]
     threshold_metrics = {}
@@ -131,18 +179,15 @@ def run_error_analysis():
     print(f"Healthy RUL (>= 50h): MAE={healthy_mae:.2f}h | RMSE={healthy_rmse:.2f}h")
 
     # -------------------------------------------------------------
-    # 4. Operating-Condition Slice Audit (dataset-calibrated regimes)
+    # 4. Operating-Condition Slice Audit (extreme operational boundaries)
     # -------------------------------------------------------------
     print("\n--- Operating-Condition Slice Audit ---")
-    vib_p90 = float(X_val['vibration_rms_mms'].quantile(0.90))
-    dist_p90 = float(X_val['odometer_km'].quantile(0.90))
-    amb_p90 = float(X_val['ambient_temp_c'].quantile(0.90))
     slices = {
         "aged_battery (soh < 75%)": X_val['battery_soh_pct'] < 75.0,
         "elevated_motor_heat (motor_temp > 70°C)": X_val['motor_temp_c'] > 70.0,
-        f"high_ambient_heat (>= P90: {amb_p90:.1f}°C)": X_val['ambient_temp_c'] >= amb_p90,
-        f"high_vibration (>= P90: {vib_p90:.2f} mm/s)": X_val['vibration_rms_mms'] >= vib_p90,
-        f"high_trip_distance (>= P90: {dist_p90:.1f} km)": X_val['odometer_km'] >= dist_p90,
+        "high_ambient_heat (ambient_temp >= 30°C)": X_val['ambient_temp_c'] >= 30.0,
+        "high_vibration (vibration >= 4.0 mm/s)": X_val['vibration_rms_mms'] >= 4.0,
+        "high_mileage (odometer >= 90,000 km)": X_val['odometer_km'] >= 90000.0,
     }
 
     slice_results = {}
@@ -170,6 +215,13 @@ def run_error_analysis():
     # -----------------------------
     report = {
         "validation_samples": len(X_val),
+        "positive_rate": round(float(y_failure_val.mean()), 4),
+        "calibration": {
+            "brier_score": round(float(brier), 4),
+            "ece": round(float(ece), 4),
+            "reliability_bins": reliability_bins,
+        },
+        "risk_tier_distribution": risk_tier_distribution,
         "threshold_metrics": threshold_metrics,
         "top_worst_errors": worst_errors,
         "rul_residuals": {

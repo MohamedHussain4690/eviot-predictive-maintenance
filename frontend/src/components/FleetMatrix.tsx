@@ -117,7 +117,7 @@ export const FleetMatrix: React.FC<FleetMatrixProps> = ({ assets, selectedAsset,
                   </strong>
                 </span>
                 <span className="text-zinc-600 whitespace-nowrap">
-                  ODO: {asset.odometer_km.toLocaleString()} km
+                  ODO: {Math.round(asset.odometer_km).toLocaleString()} km
                 </span>
               </div>
             </div>

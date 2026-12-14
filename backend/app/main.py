@@ -14,11 +14,11 @@ from app.services.predictor import predictor
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """FastAPI lifespan event handler for startup initialization and shutdown cleanup."""
-    print("[Startup] Initializing database and seeding demo records...")
-    await init_db()
-
     print("[Startup] Loading ML models and artifacts...")
     predictor.load_artifacts()
+
+    print("[Startup] Initializing database and seeding records...")
+    await init_db()
 
     yield
     print("[Shutdown] Disposing database engine and cleaning up resources.")

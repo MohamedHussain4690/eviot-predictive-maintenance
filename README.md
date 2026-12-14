@@ -55,33 +55,43 @@ Commercial electric delivery vans (`EV-FLT-101`–`EV-FLT-108`) face high operat
 
 ## 4. Model Benchmarks & Error Analysis
 
-All metrics below are directly recorded in [`backend/ml/artifacts/model_metrics.json`](backend/ml/artifacts/model_metrics.json) and [`backend/ml/artifacts/error_analysis_report.json`](backend/ml/artifacts/error_analysis_report.json) on a `5,946`-row vehicle-grouped (`GroupShuffleSplit` by `asset_code`) held-out validation split (`13.1%` positive failure rate).
+All metrics below are directly recorded in [`backend/ml/artifacts/model_metrics.json`](backend/ml/artifacts/model_metrics.json) and [`backend/ml/artifacts/error_analysis_report.json`](backend/ml/artifacts/error_analysis_report.json) on a `5,959`-row vehicle-grouped (`GroupShuffleSplit` by `asset_code`) held-out validation split (`14.8%` positive failure rate).
 
 ### Trained Artifact Summary
 
 | Task | Model Family | Validation Performance |
 | :--- | :--- | :--- |
-| **48h Failure Classification** | `XGBClassifier` | **PR-AUC:** `0.9967` \| **ROC-AUC:** `0.9995` \| **F1:** `0.9722` |
-| **Remaining Useful Life (RUL)** | `LGBMRegressor` | **Overall MAE:** `13.09 hrs` \| **Critical (`< 50h`) MAE:** `13.40 hrs` (RMSE `16.09 hrs`) \| **Healthy (`>= 50h`) MAE:** `13.04 hrs` (RMSE `15.60 hrs`) |
-| **Failure Mode Attribution** | `RandomForestClassifier` | Multi-class (`Healthy`, `Battery`, `Thermal`, `Drivetrain`) with probability & SHAP-backed non-healthy fallback when risk `>= 40%` |
+| **48h Failure Classification** | `XGBClassifier` | **PR-AUC:** `0.8987` \| **ROC-AUC:** `0.9739` \| **F1:** `0.8012` \| **Brier:** `0.0411` \| **ECE:** `0.0082` |
+| **Remaining Useful Life (RUL)** | `LGBMRegressor` | **Overall MAE:** `29.02 hrs` \| **Critical (`< 50h`) MAE:** `27.95 hrs` (RMSE `59.34 hrs`) \| **Healthy (`>= 50h`) MAE:** `29.21 hrs` (RMSE `37.56 hrs`) |
+| **Failure Mode Attribution** | `RandomForestClassifier` | Multi-class (`Healthy`, `Battery`, `Thermal`, `Drivetrain`, accuracy `93.6%`) with probability & SHAP-backed non-healthy fallback when risk `>= 40%` |
 
-> **Engineering Note on Target Calibration:** During preprocessing in [`backend/ml/data_generator.py`](backend/ml/data_generator.py), uncorrelated raw Kaggle labels are calibrated using normalized multi-subsystem stress interactions (`thermal`, `battery`, and `drivetrain` cross-terms) and stochastic logistic hazard sampling rather than hard single-feature cutoffs.
+> **Honest Scope & Simulation Disclosure:** Raw Kaggle `Failure_Probability` labels have near-zero correlation with sensor physics, and clean clones do not bundle the 90MB CSV. Both [`_normalize_to_canonical_schema`](backend/ml/data_generator.py) and the fallback longitudinal generator [`_generate_synthetic_data`](backend/ml/data_generator.py) align lifetime `odometer_km` (`5k–145k km`), ambient temperature (`-10°C..42°C`), and ISO vibration (`0.4–9.8 mm/s`) before sampling 48-hour failure outcomes from unobserved latent defect + future route shocks. Reported benchmarks therefore evaluate **calibrated synthetic hazard & reliability recovery**, not field breakdown telemetry.
+
+### Probability Calibration & Risk Tier Spread
+
+- **Validation Risk Tier Spread:** `HEALTHY (< 0.40)`: `84.5%` (`5,036`) · **`WARNING (0.40–0.69)`: `4.7%` (`280`)** · `CRITICAL (>= 0.70)`: `10.8%` (`643`)
+- **5-Bin Reliability Curve (`Brier = 0.0411`, `ECE = 0.0082`):**
+  * `0.0–0.2`: `4,742` rows · mean predicted `0.0203` vs. empirical `0.0173`
+  * `0.2–0.4`: `294` rows · mean predicted `0.2858` vs. empirical `0.2653`
+  * `0.4–0.6`: `191` rows · mean predicted `0.4960` vs. empirical `0.4398`
+  * `0.6–0.8`: `186` rows · mean predicted `0.7038` vs. empirical `0.6344`
+  * `0.8–1.0`: `546` rows · mean predicted `0.9416` vs. empirical `0.9505`
 
 ### Decision Threshold Calibration
 
 | Threshold | Operational Role | Precision | Recall | F1 | False Negative Rate | Confusion Matrix (`TN / FP / FN / TP`) |
 | :---: | :--- | :---: | :---: | :---: | :---: | :--- |
-| **`0.40`** | `WARNING` Early-Warning Trigger | `0.9555` | **`0.9910`** | **`0.9729`** | **`0.0090`** | `5130 / 36 / 7 / 773` |
-| **`0.50`** | Balanced Classification | `0.9589` | `0.9859` | `0.9722` | `0.0141` | `5133 / 33 / 11 / 769` |
-| **`0.70`** | `CRITICAL` & Auto-Ticket Trigger | **`0.9646`** | `0.9782` | `0.9714` | `0.0218` | `5138 / 28 / 17 / 763` |
+| **`0.40`** | `WARNING` Early-Warning Trigger | `0.7811` | **`0.8184`** | `0.7993` | **`0.1816`** | `4876 / 202 / 160 / 721` |
+| **`0.50`** | Balanced Classification | `0.8289` | `0.7753` | **`0.8012`** | `0.2247` | `4937 / 141 / 198 / 683` |
+| **`0.70`** | `CRITICAL` & Auto-Ticket Trigger | **`0.9129`** | `0.6663` | `0.7703` | `0.3337` | `5022 / 56 / 294 / 587` |
 
 ### Operating-Condition Slice Audit
 
-- **`aged_battery (soh < 75%)`:** `913` samples — **PR-AUC `0.9979`**, **Recall `0.9920`**
-- **`elevated_motor_heat (motor_temp > 70°C)`:** `923` samples — **PR-AUC `0.9972`**, **Recall `0.9873`**
-- **`high_ambient_heat (>= P90: 23.2°C)`:** `595` samples — **PR-AUC `0.9906`**, **Recall `0.9880`**
-- **`high_vibration (>= P90: 1.33 mm/s)`:** `595` samples — **PR-AUC `0.9992`**, **Recall `0.9884`**
-- **`high_trip_distance (>= P90: 65.3 km)`:** `595` samples — **PR-AUC `0.9975`**, **Recall `0.9873`**
+- **`aged_battery (soh < 75%)`:** `889` samples — **PR-AUC `0.9666`**, **Recall `0.9206`**
+- **`elevated_motor_heat (motor_temp > 70°C)`:** `915` samples — **PR-AUC `0.9123`**, **Recall `0.7696`**
+- **`high_ambient_heat (ambient_temp >= 30°C)`:** `462` samples — **PR-AUC `0.8951`**, **Recall `0.7538`**
+- **`high_vibration (vibration >= 4.0 mm/s)`:** `663` samples — **PR-AUC `0.9135`**, **Recall `0.7640`**
+- **`high_mileage (odometer >= 90,000 km)`:** `919` samples — **PR-AUC `0.9117`**, **Recall `0.7500`**
 
 ---
 

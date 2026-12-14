@@ -93,10 +93,15 @@ export interface BatchTelemetrySnapshot {
   battery_soh_pct: number;
   battery_soc_pct: number;
   cell_temp_c: number;
+  ambient_temp_c?: number;
   motor_temp_c: number;
+  motor_torque_nm?: number;
+  motor_rpm?: number;
+  inverter_efficiency_pct?: number;
   vibration_rms_mms: number;
   brake_pad_wear_pct: number;
-  motor_torque_nm?: number;
+  charge_cycles?: number;
+  tire_pressure_psi?: number;
   odometer_km: number;
 }
 

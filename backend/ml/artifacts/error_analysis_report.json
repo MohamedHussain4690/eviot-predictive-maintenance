@@ -1,166 +1,211 @@
 {
-  "validation_samples": 5946,
+  "validation_samples": 5959,
+  "positive_rate": 0.1478,
+  "calibration": {
+    "brier_score": 0.0411,
+    "ece": 0.0082,
+    "reliability_bins": [
+      {
+        "bin": "0.0-0.2",
+        "count": 4742,
+        "mean_predicted_prob": 0.0203,
+        "empirical_failure_rate": 0.0173
+      },
+      {
+        "bin": "0.2-0.4",
+        "count": 294,
+        "mean_predicted_prob": 0.2858,
+        "empirical_failure_rate": 0.2653
+      },
+      {
+        "bin": "0.4-0.6",
+        "count": 191,
+        "mean_predicted_prob": 0.496,
+        "empirical_failure_rate": 0.4398
+      },
+      {
+        "bin": "0.6-0.8",
+        "count": 186,
+        "mean_predicted_prob": 0.7038,
+        "empirical_failure_rate": 0.6344
+      },
+      {
+        "bin": "0.8-1.0",
+        "count": 546,
+        "mean_predicted_prob": 0.9416,
+        "empirical_failure_rate": 0.9505
+      }
+    ]
+  },
+  "risk_tier_distribution": {
+    "healthy_count": 5036,
+    "warning_count": 280,
+    "critical_count": 643,
+    "healthy_pct": 0.8451,
+    "warning_pct": 0.047,
+    "critical_pct": 0.1079
+  },
   "threshold_metrics": {
     "0.4": {
       "confusion_matrix": {
-        "TN": 5130,
-        "FP": 36,
-        "FN": 7,
-        "TP": 773
+        "TN": 4876,
+        "FP": 202,
+        "FN": 160,
+        "TP": 721
       },
-      "precision": 0.9555,
-      "recall": 0.991,
-      "f1_score": 0.9729,
-      "false_negative_rate": 0.009
+      "precision": 0.7811,
+      "recall": 0.8184,
+      "f1_score": 0.7993,
+      "false_negative_rate": 0.1816
     },
     "0.5": {
       "confusion_matrix": {
-        "TN": 5133,
-        "FP": 33,
-        "FN": 11,
-        "TP": 769
+        "TN": 4937,
+        "FP": 141,
+        "FN": 198,
+        "TP": 683
       },
-      "precision": 0.9589,
-      "recall": 0.9859,
-      "f1_score": 0.9722,
-      "false_negative_rate": 0.0141
+      "precision": 0.8289,
+      "recall": 0.7753,
+      "f1_score": 0.8012,
+      "false_negative_rate": 0.2247
     },
     "0.7": {
       "confusion_matrix": {
-        "TN": 5138,
-        "FP": 28,
-        "FN": 17,
-        "TP": 763
+        "TN": 5022,
+        "FP": 56,
+        "FN": 294,
+        "TP": 587
       },
-      "precision": 0.9646,
-      "recall": 0.9782,
-      "f1_score": 0.9714,
-      "false_negative_rate": 0.0218
+      "precision": 0.9129,
+      "recall": 0.6663,
+      "f1_score": 0.7703,
+      "false_negative_rate": 0.3337
     }
   },
   "top_worst_errors": [
     {
       "error_type": "False Negative",
       "actual": 1,
-      "predicted_prob": 0.0082,
-      "cell_temp_c": 57.100853187466484,
-      "battery_soh_pct": 98.05285909451396,
-      "vibration_rms_mms": 0.2343585072006348,
-      "odometer_km": 5.825689807765048
+      "predicted_prob": 0.003,
+      "cell_temp_c": 32.817221049552295,
+      "battery_soh_pct": 90.44228540937044,
+      "vibration_rms_mms": 1.748985937350846,
+      "odometer_km": 77087.29656996935
     },
     {
       "error_type": "False Negative",
       "actual": 1,
-      "predicted_prob": 0.0091,
-      "cell_temp_c": 33.38277823908378,
-      "battery_soh_pct": 50.02076849675008,
-      "vibration_rms_mms": 0.4929571729814055,
-      "odometer_km": 3.135714256433748
+      "predicted_prob": 0.0032,
+      "cell_temp_c": 30.020756258669806,
+      "battery_soh_pct": 94.16783119352425,
+      "vibration_rms_mms": 3.7909656075043308,
+      "odometer_km": 64115.47064374433
     },
     {
       "error_type": "False Negative",
       "actual": 1,
-      "predicted_prob": 0.0159,
-      "cell_temp_c": 27.63967766535502,
-      "battery_soh_pct": 59.93115875756093,
-      "vibration_rms_mms": 0.37560061422650737,
-      "odometer_km": 3.0663118057170924
+      "predicted_prob": 0.0072,
+      "cell_temp_c": 30.177755568120002,
+      "battery_soh_pct": 93.2984176505765,
+      "vibration_rms_mms": 0.569297610676589,
+      "odometer_km": 66413.0673773409
     },
     {
       "error_type": "False Negative",
       "actual": 1,
-      "predicted_prob": 0.0414,
-      "cell_temp_c": 25.971234326034164,
-      "battery_soh_pct": 50.69510924558439,
-      "vibration_rms_mms": 1.9700405697304124,
-      "odometer_km": 5.946417735629811
+      "predicted_prob": 0.008,
+      "cell_temp_c": 41.233127390677296,
+      "battery_soh_pct": 94.4421068758593,
+      "vibration_rms_mms": 0.983431942649083,
+      "odometer_km": 66482.74090442638
     },
     {
       "error_type": "False Negative",
       "actual": 1,
-      "predicted_prob": 0.0655,
-      "cell_temp_c": 52.75007091303614,
-      "battery_soh_pct": 95.89407687201705,
-      "vibration_rms_mms": 0.29116368985587937,
-      "odometer_km": 71.43301545764291
+      "predicted_prob": 0.01,
+      "cell_temp_c": 45.80663916700882,
+      "battery_soh_pct": 97.92641242346873,
+      "vibration_rms_mms": 0.9092210168477871,
+      "odometer_km": 133727.5861101183
     },
     {
       "error_type": "False Positive",
       "actual": 0,
-      "predicted_prob": 1.0,
-      "cell_temp_c": 28.686114390711165,
-      "battery_soh_pct": 58.74152227353724,
-      "vibration_rms_mms": 0.2663085045192956,
-      "odometer_km": 3.7961564109867574
+      "predicted_prob": 0.9499,
+      "cell_temp_c": 27.20637443678995,
+      "battery_soh_pct": 45.89858414025548,
+      "vibration_rms_mms": 0.4,
+      "odometer_km": 64468.774284969
     },
     {
       "error_type": "False Positive",
       "actual": 0,
-      "predicted_prob": 0.9999,
-      "cell_temp_c": 28.951873174641484,
-      "battery_soh_pct": 57.15726403679877,
-      "vibration_rms_mms": 1.321628070316767,
-      "odometer_km": 8.699923296597875
+      "predicted_prob": 0.9329,
+      "cell_temp_c": 47.26075750542479,
+      "battery_soh_pct": 93.95027838675732,
+      "vibration_rms_mms": 0.4156065658061725,
+      "odometer_km": 134517.391656419
     },
     {
       "error_type": "False Positive",
       "actual": 0,
-      "predicted_prob": 0.9992,
-      "cell_temp_c": 30.797400036447986,
-      "battery_soh_pct": 45.44353176563523,
-      "vibration_rms_mms": 0.20015576475437968,
-      "odometer_km": 9.727632212386762
+      "predicted_prob": 0.9144,
+      "cell_temp_c": 33.34812487466353,
+      "battery_soh_pct": 42.51960541842787,
+      "vibration_rms_mms": 1.1490363355800097,
+      "odometer_km": 48187.66984089855
     },
     {
       "error_type": "False Positive",
       "actual": 0,
-      "predicted_prob": 0.9991,
-      "cell_temp_c": 34.61453520948791,
-      "battery_soh_pct": 50.00188589245089,
-      "vibration_rms_mms": 0.2253663724336889,
-      "odometer_km": 6.914971008741921
+      "predicted_prob": 0.913,
+      "cell_temp_c": 34.44838533951307,
+      "battery_soh_pct": 58.15763770607828,
+      "vibration_rms_mms": 5.6170692467390175,
+      "odometer_km": 53060.74787360133
     },
     {
       "error_type": "False Positive",
       "actual": 0,
-      "predicted_prob": 0.9979,
-      "cell_temp_c": 31.473218385749,
-      "battery_soh_pct": 50.005867793478366,
-      "vibration_rms_mms": 0.3212251686291644,
-      "odometer_km": 6.524070452662748
+      "predicted_prob": 0.9127,
+      "cell_temp_c": 59.71314933876572,
+      "battery_soh_pct": 58.63644591981107,
+      "vibration_rms_mms": 0.625642914704964,
+      "odometer_km": 61665.66837628704
     }
   ],
   "rul_residuals": {
-    "critical_rul_mae": 13.4,
-    "critical_rul_rmse": 16.09,
-    "healthy_rul_mae": 13.04,
-    "healthy_rul_rmse": 15.6
+    "critical_rul_mae": 27.95,
+    "critical_rul_rmse": 59.34,
+    "healthy_rul_mae": 29.21,
+    "healthy_rul_rmse": 37.56
   },
   "slice_audit": {
     "aged_battery (soh < 75%)": {
-      "sample_count": 913,
-      "pr_auc": 0.9979,
-      "recall": 0.992
+      "sample_count": 889,
+      "pr_auc": 0.9666,
+      "recall": 0.9206
     },
     "elevated_motor_heat (motor_temp > 70\u00b0C)": {
-      "sample_count": 923,
-      "pr_auc": 0.9972,
-      "recall": 0.9873
+      "sample_count": 915,
+      "pr_auc": 0.9123,
+      "recall": 0.7696
     },
-    "high_ambient_heat (>= P90: 23.2\u00b0C)": {
-      "sample_count": 595,
-      "pr_auc": 0.9906,
-      "recall": 0.988
+    "high_ambient_heat (ambient_temp >= 30\u00b0C)": {
+      "sample_count": 462,
+      "pr_auc": 0.8951,
+      "recall": 0.7538
     },
-    "high_vibration (>= P90: 1.33 mm/s)": {
-      "sample_count": 595,
-      "pr_auc": 0.9992,
-      "recall": 0.9884
+    "high_vibration (vibration >= 4.0 mm/s)": {
+      "sample_count": 663,
+      "pr_auc": 0.9135,
+      "recall": 0.764
     },
-    "high_trip_distance (>= P90: 65.3 km)": {
-      "sample_count": 595,
-      "pr_auc": 0.9975,
-      "recall": 0.9873
+    "high_mileage (odometer >= 90,000 km)": {
+      "sample_count": 919,
+      "pr_auc": 0.9117,
+      "recall": 0.75
     }
   }
 }

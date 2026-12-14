@@ -2,11 +2,13 @@
 FastAPI REST endpoints for EV fleet asset management, real-time predictions, simulation, batch CSV scoring, and maintenance tickets.
 """
 import asyncio
+from collections import defaultdict, deque
 import io
+import time
 import pandas as pd
 import numpy as np
 from typing import List
-from fastapi import APIRouter, Depends, HTTPException, status, UploadFile, File, Query
+from fastapi import APIRouter, Depends, HTTPException, Request, status, UploadFile, File, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from sqlalchemy.orm import selectinload
@@ -35,6 +37,23 @@ from ml.features import RAW_FEATURE_COLS, ENGINEERED_FEATURE_COLS
 
 router = APIRouter(prefix="/api/v1", tags=["Predictive Maintenance API"])
 
+LOGIN_RATE_LIMIT_MAX_ATTEMPTS = 10
+LOGIN_RATE_LIMIT_WINDOW_SECS = 60.0
+_LOGIN_FAILURE_LOG: dict[str, deque[float]] = defaultdict(deque)
+
+
+def reset_login_rate_limiter():
+    """Clear sliding-window login failure state (used in isolated tests)."""
+    _LOGIN_FAILURE_LOG.clear()
+
+
+def _prune_login_attempts(key: str, now: float) -> deque[float]:
+    attempts = _LOGIN_FAILURE_LOG[key]
+    cutoff = now - LOGIN_RATE_LIMIT_WINDOW_SECS
+    while attempts and attempts[0] < cutoff:
+        attempts.popleft()
+    return attempts
+
 
 @router.get("/health")
 async def health_check():
@@ -48,15 +67,29 @@ async def health_check():
 
 
 @router.post("/auth/login", response_model=AuthTokenResponse)
-async def login(credentials: LoginRequest, db: AsyncSession = Depends(get_db)):
-    """Authenticate a fleet user and issue a signed HS256 bearer token."""
+async def login(credentials: LoginRequest, request: Request, db: AsyncSession = Depends(get_db)):
+    """Authenticate a fleet user with sliding-window brute-force rate limiting."""
+    client_host = request.client.host if request.client else "unknown"
+    rate_key = f"{client_host}:{credentials.email.strip().lower()}"
+    now = time.monotonic()
+    attempts = _prune_login_attempts(rate_key, now)
+    if len(attempts) >= LOGIN_RATE_LIMIT_MAX_ATTEMPTS:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many failed login attempts. Please wait 60 seconds before retrying.",
+            headers={"Retry-After": str(int(LOGIN_RATE_LIMIT_WINDOW_SECS))},
+        )
+
     res = await db.execute(select(User).where(User.email == credentials.email))
     user = res.scalar_one_or_none()
     if user is None or not verify_password(credentials.password, user.password_hash):
+        attempts.append(now)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid email or password",
         )
+
+    _LOGIN_FAILURE_LOG.pop(rate_key, None)
     token = create_access_token(user.id, user.email, user.role)
     return AuthTokenResponse(
         access_token=token,
@@ -295,14 +328,20 @@ def _normalize_batch_columns(df: pd.DataFrame) -> pd.DataFrame:
 
 def _score_batch_csv_sync(contents: bytes) -> dict:
     """CPU-bound CSV parsing, schema-resilient column aliasing & imputation, batch ML scoring, and SHAP extraction."""
+    max_rows = settings.max_batch_csv_rows
     try:
-        df = pd.read_csv(io.BytesIO(contents))
+        df = pd.read_csv(io.BytesIO(contents), nrows=max_rows + 1)
     except Exception as e:
         raise HTTPException(status_code=400, detail=f"Invalid CSV file: {e}")
 
     total_rows = len(df)
     if total_rows == 0:
         raise HTTPException(status_code=400, detail="CSV file is empty")
+    if total_rows > max_rows:
+        raise HTTPException(
+            status_code=413,
+            detail=f"CSV exceeds maximum {max_rows:,} row processing limit.",
+        )
 
     df = _normalize_batch_columns(df)
 
@@ -488,10 +527,15 @@ def _score_batch_csv_sync(contents: bytes) -> dict:
                 "battery_soh_pct": round(float(raw_row["battery_soh_pct"]), 1),
                 "battery_soc_pct": round(float(raw_row["battery_soc_pct"]), 1),
                 "cell_temp_c": round(float(raw_row["cell_temp_c"]), 1),
+                "ambient_temp_c": round(float(raw_row["ambient_temp_c"]), 1),
                 "motor_temp_c": round(float(raw_row["motor_temp_c"]), 1),
+                "motor_torque_nm": round(float(raw_row["motor_torque_nm"]), 1),
+                "motor_rpm": round(float(raw_row["motor_rpm"]), 0),
+                "inverter_efficiency_pct": round(float(raw_row["inverter_efficiency_pct"]), 1),
                 "vibration_rms_mms": round(float(raw_row["vibration_rms_mms"]), 2),
                 "brake_pad_wear_pct": round(float(raw_row["brake_pad_wear_pct"]), 1),
-                "motor_torque_nm": round(float(raw_row["motor_torque_nm"]), 1),
+                "charge_cycles": int(round(float(raw_row["charge_cycles"]))),
+                "tire_pressure_psi": round(float(raw_row["tire_pressure_psi"]), 1),
                 "odometer_km": round(float(raw_row["odometer_km"]), 1),
             },
             "shap_drivers": shap_drivers_by_idx.get(idx, []),
@@ -657,21 +701,40 @@ async def promote_batch_vehicle(
     db: AsyncSession = Depends(get_db),
 ):
     """
-    Promote a selected batch CSV vehicle to the live dashboard:
-    1. Upsert Asset in Fleet Telemetry Matrix
-    2. Insert TelemetryLog record so Telemetry Waveform Chart renders immediately
-    3. Create P1 (>= 0.70) or P2 (0.40-0.69) MaintenanceTicket if flagged and no open ticket exists
+    Promote a selected batch CSV vehicle to the live dashboard with authoritative server-side scoring:
+    1. Re-score sensor payload via predictor.predict (ignoring untrusted client risk fields)
+    2. Upsert Asset in Fleet Telemetry Matrix
+    3. Insert TelemetryLog record so Telemetry Waveform Chart renders immediately
+    4. Create P1 (>= 0.70) or P2 (0.40-0.69) MaintenanceTicket if flagged and no open ticket exists
     """
-    status_val = _status_from_risk(payload.failure_probability)
+    tel = payload.telemetry
+    telemetry_input = TelemetryInput(
+        asset_code=payload.asset_code,
+        battery_soh_pct=tel.battery_soh_pct,
+        battery_soc_pct=tel.battery_soc_pct,
+        cell_temp_c=tel.cell_temp_c,
+        ambient_temp_c=tel.ambient_temp_c,
+        charge_cycles=int(round(tel.charge_cycles)),
+        motor_temp_c=tel.motor_temp_c,
+        motor_rpm=tel.motor_rpm,
+        motor_torque_nm=tel.motor_torque_nm,
+        inverter_efficiency_pct=tel.inverter_efficiency_pct,
+        vibration_rms_mms=tel.vibration_rms_mms,
+        brake_pad_wear_pct=tel.brake_pad_wear_pct,
+        tire_pressure_psi=tel.tire_pressure_psi,
+        odometer_km=tel.odometer_km,
+    )
+    prediction = await asyncio.to_thread(predictor.predict, telemetry_input)
+
+    status_val = _status_from_risk(prediction.failure_probability)
     tier_val = status_val.upper()
     mode_label = (
-        payload.predicted_failure_mode
+        prediction.predicted_failure_mode
         if tier_val != "HEALTHY"
         else "Nominal — No Fault"
     )
-    tel = payload.telemetry
 
-    # Step 1: Upsert Asset
+    # Step 1: Upsert Asset using server-scored values
     asset_res = await db.execute(select(Asset).where(Asset.asset_code == payload.asset_code))
     asset = asset_res.scalar_one_or_none()
     if not asset:
@@ -679,26 +742,22 @@ async def promote_batch_vehicle(
             asset_code=payload.asset_code,
             model_type="External Fleet EV",
             odometer_km=tel.odometer_km,
-            current_risk_score=payload.failure_probability,
+            current_risk_score=prediction.failure_probability,
             status=status_val,
             predicted_failure_mode=mode_label,
-            estimated_rul_hours=payload.estimated_rul_hours,
+            estimated_rul_hours=prediction.estimated_rul_hours,
         )
         db.add(asset)
         await db.flush()
     else:
-        asset.current_risk_score = payload.failure_probability
+        asset.current_risk_score = prediction.failure_probability
         asset.status = status_val
         asset.predicted_failure_mode = mode_label
-        asset.estimated_rul_hours = payload.estimated_rul_hours
+        asset.estimated_rul_hours = prediction.estimated_rul_hours
         asset.odometer_km = max(asset.odometer_km, tel.odometer_km)
 
     # Step 2: Insert TelemetryLog for the Telemetry Waveform Chart
-    drivers_json = (
-        [d.model_dump() for d in payload.shap_drivers]
-        if payload.shap_drivers
-        else None
-    )
+    drivers_json = [d.model_dump() for d in prediction.top_shap_drivers]
     telemetry_log = TelemetryLog(
         asset_id=asset.id,
         battery_soh_pct=tel.battery_soh_pct,
@@ -706,15 +765,15 @@ async def promote_batch_vehicle(
         motor_temp_c=tel.motor_temp_c,
         vibration_rms_mms=tel.vibration_rms_mms,
         motor_torque_nm=tel.motor_torque_nm,
-        failure_prob=payload.failure_probability,
+        failure_prob=prediction.failure_probability,
         shap_drivers=drivers_json,
     )
     db.add(telemetry_log)
 
-    # Step 3: Create P1/P2 MaintenanceTicket if risk >= 0.40 and no active ticket exists
+    # Step 3: Create P1/P2 MaintenanceTicket if server-computed risk >= 0.40 and no active ticket exists
     ticket_obj: MaintenanceTicket | None = None
     ticket_created = False
-    if payload.failure_probability >= 0.40:
+    if prediction.failure_probability >= 0.40:
         existing_ticket_res = await db.execute(
             select(MaintenanceTicket)
             .where(MaintenanceTicket.asset_id == asset.id)
@@ -724,15 +783,18 @@ async def promote_batch_vehicle(
         if existing_ticket is not None:
             ticket_obj = existing_ticket
         else:
-            ticket_mode = payload.predicted_failure_mode
+            ticket_mode = prediction.predicted_failure_mode
             if ticket_mode in ("Healthy", "Nominal — No Fault", ""):
                 ticket_mode = "Battery"
-            severity = "P1" if payload.failure_probability >= 0.70 else "P2"
+            severity = "P1" if prediction.failure_probability >= 0.70 else "P2"
+            shap_summary_str = "; ".join(
+                f"{d.feature}={d.value} ({d.direction})" for d in prediction.top_shap_drivers
+            )
             ticket_obj = MaintenanceTicket(
                 asset_id=asset.id,
                 severity=severity,
                 predicted_failure_mode=ticket_mode,
-                shap_summary=payload.shap_summary,
+                shap_summary=shap_summary_str,
                 status="open",
             )
             db.add(ticket_obj)
@@ -927,6 +989,7 @@ async def update_ticket(
                 shap_drivers=[d.model_dump() for d in post_pred.top_shap_drivers],
             )
             db.add(repair_log)
+            simulator.reset_vehicle_state(asset.asset_code, float(asset.odometer_km))
 
     await db.commit()
     await db.refresh(ticket)

@@ -664,7 +664,7 @@ export const BatchUploadDrawer: React.FC<BatchUploadDrawerProps> = ({
                       <div className="flex items-center justify-between text-[10px] font-mono uppercase tracking-wider text-neutral-500 mb-2">
                         <span>Sensor Telemetry Snapshot</span>
                         <span>
-                          ODO: {vehicle.telemetry.odometer_km.toLocaleString()} km
+                          ODO: {Math.round(vehicle.telemetry.odometer_km).toLocaleString()} km
                           {odometerImputed && (
                             <span className="ml-1 text-amber-700 font-semibold lowercase">(est.)</span>
                           )}

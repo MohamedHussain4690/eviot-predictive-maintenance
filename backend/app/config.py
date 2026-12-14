@@ -52,6 +52,9 @@ class Settings(BaseModel):
     cors_origins: str = os.getenv("CORS_ORIGINS", "*")
     secret_key: str = _resolve_secret_key(os.getenv("APP_ENV", "development"))
     enable_demo_auth: bool = os.getenv("ENABLE_DEMO_AUTH", "true").lower() in ("1", "true", "yes")
+    bootstrap_supervisor_email: str = os.getenv("BOOTSTRAP_SUPERVISOR_EMAIL", "").strip()
+    bootstrap_supervisor_password: str = os.getenv("BOOTSTRAP_SUPERVISOR_PASSWORD", "").strip()
+    max_batch_csv_rows: int = int(os.getenv("MAX_BATCH_CSV_ROWS", "25000"))
 
     @property
     def cors_origins_list(self) -> List[str]:

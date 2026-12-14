@@ -26,9 +26,11 @@ from sklearn.metrics import (
     roc_auc_score,
     average_precision_score,
     f1_score,
+    brier_score_loss,
     mean_absolute_error,
     mean_squared_error
 )
+from sklearn.compose import TransformedTargetRegressor
 from sklearn.pipeline import Pipeline
 
 # Try importing XGBoost and LightGBM (optional dependencies)
@@ -85,27 +87,26 @@ def main():
 
     classifiers = [
         ("Logistic Regression", LogisticRegression(
-            class_weight="balanced", max_iter=1000, random_state=42
+            max_iter=1000, random_state=42
         )),
         ("Random Forest", RandomForestClassifier(
-            n_estimators=150, class_weight="balanced", random_state=42, n_jobs=-1
+            n_estimators=150, random_state=42, n_jobs=-1
         ))
     ]
 
-    # Add XGBoost if available
+    # Add XGBoost trained under unweighted log-loss so predicted probabilities stay calibrated
     if XGBOOST_AVAILABLE:
-        # Compute scale_pos_weight for class imbalance
-        neg_count = (y_failure_train == 0).sum()
-        pos_count = (y_failure_train == 1).sum()
-        scale_pos_weight = neg_count / pos_count if pos_count > 0 else 1.0
-
         classifiers.append((
             "XGBoost",
             XGBClassifier(
-                scale_pos_weight=scale_pos_weight,
-                eval_metric="aucpr",
+                scale_pos_weight=1.0,
+                eval_metric="logloss",
+                max_depth=4,
+                learning_rate=0.06,
+                n_estimators=180,
+                subsample=0.85,
+                colsample_bytree=0.85,
                 random_state=42,
-                n_estimators=150
             )
         ))
 
@@ -126,19 +127,21 @@ def main():
             y_pred = pipeline.predict(X_test)
             y_proba = pipeline.predict_proba(X_test)[:, 1]
 
-            # Evaluate
+            # Evaluate discrimination + probability calibration (Brier score)
             roc_auc = roc_auc_score(y_failure_test, y_proba)
             pr_auc = average_precision_score(y_failure_test, y_proba)
             f1 = f1_score(y_failure_test, y_pred)
+            brier = brier_score_loss(y_failure_test, y_proba)
 
-            print(f"  ROC-AUC: {roc_auc:.4f} | PR-AUC: {pr_auc:.4f} | F1: {f1:.4f}")
+            print(f"  ROC-AUC: {roc_auc:.4f} | PR-AUC: {pr_auc:.4f} | F1: {f1:.4f} | Brier: {brier:.4f}")
 
             # Log to MLflow
             mlflow.log_params({"model": clf_name})
             mlflow.log_metrics({
                 "roc_auc": roc_auc,
                 "pr_auc": pr_auc,
-                "f1_score": f1
+                "f1_score": f1,
+                "brier_score": brier,
             })
 
             # Track best model by PR-AUC
@@ -149,7 +152,8 @@ def main():
                     "model": clf_name,
                     "roc_auc": roc_auc,
                     "pr_auc": pr_auc,
-                    "f1_score": f1
+                    "f1_score": f1,
+                    "brier_score": brier,
                 }
 
     # Export best failure classifier
@@ -196,7 +200,11 @@ def main():
 
         rul_pipeline = Pipeline([
             ('preprocessor', build_preprocessor()),
-            ('regressor', rul_estimator)
+            ('regressor', TransformedTargetRegressor(
+                regressor=rul_estimator,
+                func=np.log1p,
+                inverse_func=np.expm1,
+            ))
         ])
 
         rul_pipeline.fit(X_train, y_rul_train)
@@ -219,6 +227,7 @@ def main():
         "pr_auc": best_pr_auc,
         "roc_auc": best_metrics["roc_auc"],
         "f1_score": best_metrics["f1_score"],
+        "brier_score": best_metrics["brier_score"],
         "rul_mae": mae,
         "feature_names": RAW_FEATURE_COLS
     }

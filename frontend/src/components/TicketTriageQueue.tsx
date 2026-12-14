@@ -41,7 +41,7 @@ export const TicketTriageQueue: React.FC<TicketTriageQueueProps> = ({
 
   useEffect(() => {
     getUsers().then(setUsers).catch((err) => console.error('Failed to load users:', err));
-  }, []);
+  }, [role, refreshTrigger]);
 
   useEffect(() => {
     loadTickets();

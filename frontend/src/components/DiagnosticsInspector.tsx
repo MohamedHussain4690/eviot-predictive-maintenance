@@ -101,11 +101,9 @@ export const DiagnosticsInspector: React.FC<DiagnosticsInspectorProps> = ({ sele
   }
 
   const latestLog = telemetryLogs.length > 0 ? telemetryLogs[0] : null;
-  const activeShapDrivers = latestPrediction?.top_shap_drivers || (latestLog?.shap_drivers as ShapDriver[]) || [
-    { feature: "cell_temp_c", value: cellTemp, impact: 0.38, direction: cellTemp > 50 ? "increases_risk" : "decreases_risk" },
-    { feature: "battery_soh_pct", value: batterySoh, impact: 0.31, direction: batterySoh < 80 ? "increases_risk" : "decreases_risk" },
-    { feature: "vibration_rms_mms", value: vibration, impact: 0.24, direction: vibration > 4.0 ? "increases_risk" : "decreases_risk" }
-  ];
+  const activeShapDrivers: ShapDriver[] =
+    latestPrediction?.top_shap_drivers ??
+    (Array.isArray(latestLog?.shap_drivers) ? (latestLog.shap_drivers as ShapDriver[]) : []);
 
   // Requirement 3: Normalize SHAP bar widths relative to max absolute impact across drivers
   const maxImpact = Math.max(...activeShapDrivers.map(d => d.impact), 0.001);
@@ -176,37 +174,45 @@ export const DiagnosticsInspector: React.FC<DiagnosticsInspectorProps> = ({ sele
               </div>
 
               <div className="space-y-3">
-                {activeShapDrivers.map((driver, idx) => {
-                  const isRisky = driver.direction === 'increases_risk';
-                  const barWidth = Math.min(100, Math.max(12, (driver.impact / maxImpact) * 100));
-                  return (
-                    <div key={idx} className="bg-[#18191D] border border-white/10 p-3 rounded-lg space-y-2">
-                      <div className="flex items-center justify-between text-xs">
-                        <span className="font-bold text-white">{driver.feature}</span>
-                        <span className="text-white/60">Val: <strong className="text-white">{driver.value}</strong></span>
-                      </div>
-
-                      {/* Normalized Divergence Bar */}
-                      <div className="flex items-center gap-2">
-                        <div className="flex-1 bg-black/40 h-2 rounded-full overflow-hidden flex">
-                          <div
-                            className={`h-full rounded-full transition-all duration-500 ${isRisky ? 'bg-red-600 ml-auto' : 'bg-emerald-600'}`}
-                            style={{
-                              width: `${barWidth}%`,
-                              backgroundColor: isRisky ? '#DC2626' : '#059669'
-                            }}
-                          ></div>
+                {activeShapDrivers.length === 0 ? (
+                  <div className="bg-[#18191D] border border-white/10 p-4 rounded-lg text-xs text-white/60 leading-relaxed">
+                    {loadingLogs
+                      ? 'Loading vehicle telemetry & SHAP attributions...'
+                      : 'Awaiting live telemetry — click STREAM TICK or run the Stress Sandbox to generate TreeExplainer SHAP attribution.'}
+                  </div>
+                ) : (
+                  activeShapDrivers.map((driver, idx) => {
+                    const isRisky = driver.direction === 'increases_risk';
+                    const barWidth = Math.min(100, Math.max(12, (driver.impact / maxImpact) * 100));
+                    return (
+                      <div key={idx} className="bg-[#18191D] border border-white/10 p-3 rounded-lg space-y-2">
+                        <div className="flex items-center justify-between text-xs">
+                          <span className="font-bold text-white">{driver.feature}</span>
+                          <span className="text-white/60">Val: <strong className="text-white">{driver.value}</strong></span>
                         </div>
-                        <span className={`text-[11px] font-bold ${isRisky ? 'text-red-400' : 'text-emerald-400'}`}>
-                          {isRisky ? '+' : '-'}{Math.abs(driver.impact).toFixed(3)}
-                        </span>
+
+                        {/* Normalized Divergence Bar */}
+                        <div className="flex items-center gap-2">
+                          <div className="flex-1 bg-black/40 h-2 rounded-full overflow-hidden flex">
+                            <div
+                              className={`h-full rounded-full transition-all duration-500 ${isRisky ? 'bg-red-600 ml-auto' : 'bg-emerald-600'}`}
+                              style={{
+                                width: `${barWidth}%`,
+                                backgroundColor: isRisky ? '#DC2626' : '#059669'
+                              }}
+                            ></div>
+                          </div>
+                          <span className={`text-[11px] font-bold ${isRisky ? 'text-red-400' : 'text-emerald-400'}`}>
+                            {isRisky ? '+' : '-'}{Math.abs(driver.impact).toFixed(3)}
+                          </span>
+                        </div>
+                        <div className="text-[10px] text-white/40 uppercase tracking-tight">
+                          {isRisky ? '▲ Increases failure risk' : '▼ Decreases failure risk'}
+                        </div>
                       </div>
-                      <div className="text-[10px] text-white/40 uppercase tracking-tight">
-                        {isRisky ? '▲ Increases failure risk' : '▼ Decreases failure risk'}
-                      </div>
-                    </div>
-                  );
-                })}
+                    );
+                  })
+                )}
               </div>
             </div>
           </>
