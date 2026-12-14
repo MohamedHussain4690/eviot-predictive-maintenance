@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Asset, TelemetryLog, PredictionResponse, ShapDriver, TelemetryInput } from '../types/telemetry';
 import { getAssetTelemetry, predictTelemetry } from '../lib/api';
-import { getRiskTier, getRulColorClass, formatFailureMode, getFailureModeDarkTextClass } from '../lib/risk';
+import { getRiskTier, getRulColorClass, formatFailureMode, getFailureModeDarkTextClass, formatRulHours, RUL_MAE_HOURS } from '../lib/risk';
 import { Cpu, RefreshCw, Sparkles, Wrench } from 'lucide-react';
 
 interface DiagnosticsInspectorProps {
@@ -162,7 +162,12 @@ export const DiagnosticsInspector: React.FC<DiagnosticsInspectorProps> = ({ sele
               </div>
               <div className="bg-[#18191D] border border-white/10 p-3 rounded-lg">
                 <div className="text-[11px] text-white/50">ESTIMATED RUL</div>
-                <div className={`text-sm font-bold mt-1 ${rulColorClass}`}>{currentRul.toFixed(0)} hours</div>
+                <div className={`text-sm font-bold mt-1 tabular-nums ${rulColorClass}`}>
+                  ~{formatRulHours(currentRul)} hrs
+                </div>
+                <div className="text-[10px] text-white/40 mt-0.5 tabular-nums">
+                  ±{RUL_MAE_HOURS}h MAE interval
+                </div>
               </div>
             </div>
 

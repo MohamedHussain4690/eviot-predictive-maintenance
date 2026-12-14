@@ -122,6 +122,7 @@ export const TelemetryTrendChart: React.FC<TelemetryTrendChartProps> = ({
               />
               <YAxis
                 width={38}
+                domain={metricMode === 'vibration' ? ['auto', 'auto'] : [0, 110]}
                 stroke="#737373"
                 tick={{ fontSize: 11, fontFamily: 'var(--font-mono)', fill: '#64748B' }}
               />

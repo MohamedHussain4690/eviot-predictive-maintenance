@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   formatFailureMode,
+  formatRulHours,
   formatShapSummaryChips,
   getFailureModeBadgeStyle,
   getRiskTier,
@@ -38,5 +39,11 @@ describe('risk domain helpers', () => {
     expect(chips).toHaveLength(2);
     expect(chips[0]).toEqual({ label: '▲ Cell Temp (68.5°C)', isRisky: true });
     expect(chips[1]).toEqual({ label: '▼ Battery SoH (92.0%)', isRisky: false });
+  });
+
+  it('rounds RUL hours cleanly to nearest 5h increment', () => {
+    expect(formatRulHours(9.2)).toBe(10);
+    expect(formatRulHours(69.2)).toBe(70);
+    expect(formatRulHours(-4)).toBe(0);
   });
 });

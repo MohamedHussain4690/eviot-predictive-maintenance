@@ -243,36 +243,71 @@ async def predict_telemetry(
         shap_drivers=drivers_dict
     )
     db.add(telemetry_log)
+    simulator.sync_vehicle_from_telemetry(telemetry)
 
-    auto_ticket_created = False
-    if prediction.failure_probability >= 0.70:
-        ticket_res = await db.execute(
-            select(MaintenanceTicket)
-            .where(MaintenanceTicket.asset_id == asset.id)
-            .where(MaintenanceTicket.status.in_(["open", "in_progress"]))
-        )
-        open_ticket = ticket_res.scalar_one_or_none()
-
-        if not open_ticket:
-            severity = "P1" if prediction.failure_probability >= 0.85 else "P2"
-            shap_summary_str = "; ".join(
-                [f"{d.feature}={d.value} ({d.direction})" for d in prediction.top_shap_drivers]
-            )
-
-            new_ticket = MaintenanceTicket(
-                asset_id=asset.id,
-                severity=severity,
-                predicted_failure_mode=prediction.predicted_failure_mode,
-                shap_summary=shap_summary_str,
-                status="open"
-            )
-            db.add(new_ticket)
-            auto_ticket_created = True
+    _, auto_ticket_created = await _reconcile_asset_tickets(
+        db=db,
+        asset_id=asset.id,
+        prediction=prediction,
+        create_threshold=0.70,
+        p1_threshold=0.85,
+    )
 
     prediction.auto_ticket_created = auto_ticket_created
     await db.commit()
 
     return prediction
+
+
+async def _reconcile_asset_tickets(
+    db: AsyncSession,
+    asset_id: str,
+    prediction: PredictionResponse,
+    create_threshold: float = 0.70,
+    p1_threshold: float = 0.85,
+) -> tuple[MaintenanceTicket | None, bool]:
+    """Create, upgrade, or auto-close active tickets in response to freshly scored telemetry."""
+    active_res = await db.execute(
+        select(MaintenanceTicket)
+        .where(MaintenanceTicket.asset_id == asset_id)
+        .where(MaintenanceTicket.status.in_(["open", "in_progress"]))
+    )
+    active_tickets = active_res.scalars().all()
+
+    if prediction.failure_probability < 0.40:
+        for ticket in active_tickets:
+            ticket.status = "resolved"
+            if not ticket.resolution_notes or not ticket.resolution_notes.strip():
+                ticket.resolution_notes = (
+                    "Auto-closed: live telemetry recovered into HEALTHY tier (< 40% failure risk)."
+                )
+        return None, False
+
+    if prediction.failure_probability >= create_threshold:
+        desired_severity = "P1" if prediction.failure_probability >= p1_threshold else "P2"
+        if active_tickets:
+            primary = active_tickets[0]
+            if desired_severity == "P1" and primary.severity != "P1":
+                primary.severity = "P1"
+            return primary, False
+
+        ticket_mode = prediction.predicted_failure_mode
+        if ticket_mode in ("Healthy", "Nominal — No Fault", ""):
+            ticket_mode = "Battery"
+        shap_summary_str = "; ".join(
+            f"{d.feature}={d.value} ({d.direction})" for d in prediction.top_shap_drivers
+        )
+        new_ticket = MaintenanceTicket(
+            asset_id=asset_id,
+            severity=desired_severity,
+            predicted_failure_mode=ticket_mode,
+            shap_summary=shap_summary_str,
+            status="open",
+        )
+        db.add(new_ticket)
+        return new_ticket, True
+
+    return (active_tickets[0] if active_tickets else None), False
 
 
 MAX_BATCH_CSV_BYTES = 50 * 1024 * 1024  # 50MB
@@ -756,7 +791,7 @@ async def promote_batch_vehicle(
         asset.estimated_rul_hours = prediction.estimated_rul_hours
         asset.odometer_km = max(asset.odometer_km, tel.odometer_km)
 
-    # Step 2: Insert TelemetryLog for the Telemetry Waveform Chart
+    # Step 2: Insert TelemetryLog for the Telemetry Waveform Chart and sync simulator state
     drivers_json = [d.model_dump() for d in prediction.top_shap_drivers]
     telemetry_log = TelemetryLog(
         asset_id=asset.id,
@@ -769,36 +804,16 @@ async def promote_batch_vehicle(
         shap_drivers=drivers_json,
     )
     db.add(telemetry_log)
+    simulator.sync_vehicle_from_telemetry(telemetry_input)
 
-    # Step 3: Create P1/P2 MaintenanceTicket if server-computed risk >= 0.40 and no active ticket exists
-    ticket_obj: MaintenanceTicket | None = None
-    ticket_created = False
-    if prediction.failure_probability >= 0.40:
-        existing_ticket_res = await db.execute(
-            select(MaintenanceTicket)
-            .where(MaintenanceTicket.asset_id == asset.id)
-            .where(MaintenanceTicket.status.in_(["open", "in_progress"]))
-        )
-        existing_ticket = existing_ticket_res.scalar_one_or_none()
-        if existing_ticket is not None:
-            ticket_obj = existing_ticket
-        else:
-            ticket_mode = prediction.predicted_failure_mode
-            if ticket_mode in ("Healthy", "Nominal — No Fault", ""):
-                ticket_mode = "Battery"
-            severity = "P1" if prediction.failure_probability >= 0.70 else "P2"
-            shap_summary_str = "; ".join(
-                f"{d.feature}={d.value} ({d.direction})" for d in prediction.top_shap_drivers
-            )
-            ticket_obj = MaintenanceTicket(
-                asset_id=asset.id,
-                severity=severity,
-                predicted_failure_mode=ticket_mode,
-                shap_summary=shap_summary_str,
-                status="open",
-            )
-            db.add(ticket_obj)
-            ticket_created = True
+    # Step 3: Reconcile P1/P2 MaintenanceTicket state (auto-close if healthy, upgrade/create if >= 0.40)
+    ticket_obj, ticket_created = await _reconcile_asset_tickets(
+        db=db,
+        asset_id=asset.id,
+        prediction=prediction,
+        create_threshold=0.40,
+        p1_threshold=0.70,
+    )
 
     await db.commit()
     await db.refresh(asset)

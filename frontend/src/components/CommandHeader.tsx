@@ -1,7 +1,7 @@
 import React from 'react';
 import { Activity, ShieldAlert, AlertTriangle, Zap, Play, Radio, Upload, LogOut } from 'lucide-react';
 import { Asset } from '../types/telemetry';
-import { getRiskTier } from '../lib/risk';
+import { getRiskTier, formatRulHours } from '../lib/risk';
 
 interface CommandHeaderProps {
   assets: Asset[];
@@ -37,7 +37,7 @@ export const CommandHeader: React.FC<CommandHeaderProps> = ({
   const totalFleet = assets.length;
   const criticalCount = assets.filter(a => getRiskTier(a.current_risk_score) === 'CRITICAL').length;
   const warningCount = assets.filter(a => getRiskTier(a.current_risk_score) === 'WARNING').length;
-  const avgRul = totalFleet > 0 ? Math.round(assets.reduce((acc, a) => acc + a.estimated_rul_hours, 0) / totalFleet) : 0;
+  const avgRul = totalFleet > 0 ? formatRulHours(assets.reduce((acc, a) => acc + a.estimated_rul_hours, 0) / totalFleet) : 0;
 
   return (
     <header className="bg-[#111214] text-[#F5F5F2] border-b border-[#27272A] px-3 2xl:px-6 py-2.5 flex flex-wrap xl:flex-nowrap items-center justify-between gap-1.5 2xl:gap-2">
@@ -84,7 +84,7 @@ export const CommandHeader: React.FC<CommandHeaderProps> = ({
         <div className="px-2 flex items-center gap-1 whitespace-nowrap shrink-0">
           <Zap className="w-3 h-3 text-emerald-400 shrink-0" />
           <span className="text-white/60"><span className="hidden 2xl:inline">AVG </span>RUL:</span>
-          <span className="font-bold text-white">{avgRul}h</span>
+          <span className="font-bold text-white">~{avgRul}h</span>
         </div>
       </div>
 

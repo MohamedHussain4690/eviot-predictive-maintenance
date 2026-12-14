@@ -1,7 +1,7 @@
 import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { BatchPredictionItem, BatchResults, ShapDriver } from '../types/telemetry';
 import { promoteBatchVehicle, inspectBatchRow, predictBatchCsv } from '../lib/api';
-import { getFailureModeBadgeStyle, getRulColorClass } from '../lib/risk';
+import { getFailureModeBadgeStyle, getRulColorClass, formatRulHours, RUL_MAE_HOURS } from '../lib/risk';
 import {
   X,
   Upload,
@@ -198,14 +198,14 @@ export const BatchUploadDrawer: React.FC<BatchUploadDrawerProps> = ({
 
   const handleSampleLoad = async () => {
     const sampleData = [
-      { asset_code: 'EV-FLT-101', battery_soh_pct: 72, battery_soc_pct: 45, cell_temp_c: 62, ambient_temp_c: 28, charge_cycles: 520, motor_temp_c: 75, motor_rpm: 4200, motor_torque_nm: 240, inverter_efficiency_pct: 86, vibration_rms_mms: 6.8, brake_pad_wear_pct: 80, tire_pressure_psi: 30, odometer_km: 65000 },
-      { asset_code: 'EV-FLT-102', battery_soh_pct: 88, battery_soc_pct: 82, cell_temp_c: 35, ambient_temp_c: 24, charge_cycles: 180, motor_temp_c: 42, motor_rpm: 2800, motor_torque_nm: 150, inverter_efficiency_pct: 94, vibration_rms_mms: 1.9, brake_pad_wear_pct: 25, tire_pressure_psi: 33, odometer_km: 32000 },
-      { asset_code: 'EV-FLT-103', battery_soh_pct: 68, battery_soc_pct: 28, cell_temp_c: 68, ambient_temp_c: 30, charge_cycles: 650, motor_temp_c: 82, motor_rpm: 4800, motor_torque_nm: 280, inverter_efficiency_pct: 82, vibration_rms_mms: 8.2, brake_pad_wear_pct: 88, tire_pressure_psi: 28, odometer_km: 78000 },
-      { asset_code: 'EV-FLT-104', battery_soh_pct: 91, battery_soc_pct: 90, cell_temp_c: 32, ambient_temp_c: 22, charge_cycles: 120, motor_temp_c: 38, motor_rpm: 2200, motor_torque_nm: 110, inverter_efficiency_pct: 95, vibration_rms_mms: 1.4, brake_pad_wear_pct: 15, tire_pressure_psi: 34, odometer_km: 21000 },
-      { asset_code: 'EV-FLT-105', battery_soh_pct: 75, battery_soc_pct: 35, cell_temp_c: 58, ambient_temp_c: 26, charge_cycles: 400, motor_temp_c: 68, motor_rpm: 3600, motor_torque_nm: 200, inverter_efficiency_pct: 88, vibration_rms_mms: 4.5, brake_pad_wear_pct: 55, tire_pressure_psi: 31, odometer_km: 48000 },
-      { asset_code: 'EV-FLT-106', battery_soh_pct: 84, battery_soc_pct: 70, cell_temp_c: 42, ambient_temp_c: 23, charge_cycles: 250, motor_temp_c: 48, motor_rpm: 3100, motor_torque_nm: 160, inverter_efficiency_pct: 92, vibration_rms_mms: 2.5, brake_pad_wear_pct: 35, tire_pressure_psi: 32, odometer_km: 38000 },
-      { asset_code: 'EV-FLT-107', battery_soh_pct: 62, battery_soc_pct: 22, cell_temp_c: 72, ambient_temp_c: 29, charge_cycles: 720, motor_temp_c: 88, motor_rpm: 5200, motor_torque_nm: 310, inverter_efficiency_pct: 79, vibration_rms_mms: 9.5, brake_pad_wear_pct: 92, tire_pressure_psi: 27, odometer_km: 85000 },
-      { asset_code: 'EV-FLT-108', battery_soh_pct: 89, battery_soc_pct: 78, cell_temp_c: 38, ambient_temp_c: 25, charge_cycles: 200, motor_temp_c: 45, motor_rpm: 3000, motor_torque_nm: 140, inverter_efficiency_pct: 93, vibration_rms_mms: 2.1, brake_pad_wear_pct: 28, tire_pressure_psi: 33, odometer_km: 28000 },
+      { asset_code: 'EV-FLT-101', battery_soh_pct: 48, battery_soc_pct: 16, cell_temp_c: 55, ambient_temp_c: 26, charge_cycles: 1250, motor_temp_c: 66, motor_rpm: 3500, motor_torque_nm: 220, inverter_efficiency_pct: 80, vibration_rms_mms: 3.1, brake_pad_wear_pct: 50, tire_pressure_psi: 31, odometer_km: 125000 },
+      { asset_code: 'EV-FLT-102', battery_soh_pct: 92, battery_soc_pct: 82, cell_temp_c: 29, ambient_temp_c: 23, charge_cycles: 140, motor_temp_c: 46, motor_rpm: 2400, motor_torque_nm: 140, inverter_efficiency_pct: 95, vibration_rms_mms: 1.3, brake_pad_wear_pct: 18, tire_pressure_psi: 34, odometer_km: 28000 },
+      { asset_code: 'EV-FLT-103', battery_soh_pct: 74, battery_soc_pct: 46, cell_temp_c: 57, ambient_temp_c: 28, charge_cycles: 520, motor_temp_c: 75, motor_rpm: 4000, motor_torque_nm: 245, inverter_efficiency_pct: 86, vibration_rms_mms: 4.5, brake_pad_wear_pct: 66, tire_pressure_psi: 30.5, odometer_km: 64000 },
+      { asset_code: 'EV-FLT-104', battery_soh_pct: 94, battery_soc_pct: 88, cell_temp_c: 28, ambient_temp_c: 22, charge_cycles: 110, motor_temp_c: 44, motor_rpm: 2200, motor_torque_nm: 125, inverter_efficiency_pct: 95.5, vibration_rms_mms: 1.1, brake_pad_wear_pct: 14, tire_pressure_psi: 34.5, odometer_km: 21000 },
+      { asset_code: 'EV-FLT-105', battery_soh_pct: 73, battery_soc_pct: 44, cell_temp_c: 76, ambient_temp_c: 40, charge_cycles: 460, motor_temp_c: 96, motor_rpm: 4300, motor_torque_nm: 265, inverter_efficiency_pct: 81, vibration_rms_mms: 3.8, brake_pad_wear_pct: 52, tire_pressure_psi: 31, odometer_km: 74000 },
+      { asset_code: 'EV-FLT-106', battery_soh_pct: 58, battery_soc_pct: 24, cell_temp_c: 50, ambient_temp_c: 26, charge_cycles: 1020, motor_temp_c: 64, motor_rpm: 3300, motor_torque_nm: 205, inverter_efficiency_pct: 84, vibration_rms_mms: 2.6, brake_pad_wear_pct: 45, tire_pressure_psi: 31.5, odometer_km: 98000 },
+      { asset_code: 'EV-FLT-107', battery_soh_pct: 62, battery_soc_pct: 24, cell_temp_c: 68, ambient_temp_c: 29, charge_cycles: 750, motor_temp_c: 84, motor_rpm: 4900, motor_torque_nm: 290, inverter_efficiency_pct: 80, vibration_rms_mms: 8.1, brake_pad_wear_pct: 88, tire_pressure_psi: 28, odometer_km: 108000 },
+      { asset_code: 'EV-FLT-108', battery_soh_pct: 91, battery_soc_pct: 78, cell_temp_c: 30, ambient_temp_c: 24, charge_cycles: 170, motor_temp_c: 47, motor_rpm: 2500, motor_torque_nm: 145, inverter_efficiency_pct: 94.5, vibration_rms_mms: 1.5, brake_pad_wear_pct: 20, tire_pressure_psi: 33.8, odometer_km: 31000 },
     ];
 
     const csvContent = [
@@ -415,7 +415,7 @@ export const BatchUploadDrawer: React.FC<BatchUploadDrawerProps> = ({
           <div className="flex items-center justify-between text-[11px] font-mono px-3 py-1.5 bg-[#F9F9F7] border border-neutral-200 rounded-lg text-neutral-600">
             <span>BATCH OVERVIEW READY • SELECT SPECIFIC VEHICLES BELOW</span>
             <span className="whitespace-nowrap">
-              AVG FLEET RUL: <strong className="text-neutral-900 tabular-nums">{data.avg_rul_hours.toFixed(0)}h</strong>
+              AVG FLEET RUL: <strong className="text-neutral-900 tabular-nums">~{formatRulHours(data.avg_rul_hours)}h</strong>
             </span>
           </div>
         </div>
@@ -533,8 +533,8 @@ export const BatchUploadDrawer: React.FC<BatchUploadDrawerProps> = ({
                           >
                             {v.risk_tier}
                           </span>
-                          <span className="text-[11px] text-neutral-500 tabular-nums whitespace-nowrap w-12 text-right">
-                            {v.estimated_rul_hours.toFixed(0)}h
+                          <span className="text-[11px] text-neutral-500 tabular-nums whitespace-nowrap w-14 text-right">
+                            ~{formatRulHours(v.estimated_rul_hours)}h
                           </span>
                         </div>
                       </button>
@@ -644,7 +644,10 @@ export const BatchUploadDrawer: React.FC<BatchUploadDrawerProps> = ({
                       <div className="text-right border-l border-neutral-200 pl-3">
                         <div className="text-[10px] font-mono text-neutral-500 uppercase">EST. RUL</div>
                         <div className={`text-sm font-bold font-mono tabular-nums ${rulColor}`}>
-                          {vehicle.estimated_rul_hours.toFixed(0)} hrs
+                          ~{formatRulHours(vehicle.estimated_rul_hours)} hrs
+                        </div>
+                        <div className="text-[10px] font-mono text-neutral-400 tabular-nums">
+                          ±{RUL_MAE_HOURS}h MAE
                         </div>
                       </div>
                       <button

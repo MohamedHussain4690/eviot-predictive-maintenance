@@ -1,6 +1,6 @@
 import React from 'react';
 import { Asset } from '../types/telemetry';
-import { getRiskTier, getRulColorClass } from '../lib/risk';
+import { getRiskTier, getRulColorClass, formatRulHours } from '../lib/risk';
 import { ShieldAlert, AlertTriangle, CheckCircle2 } from 'lucide-react';
 
 interface FleetMatrixProps {
@@ -113,7 +113,7 @@ export const FleetMatrix: React.FC<FleetMatrixProps> = ({ assets, selectedAsset,
                 <span className="text-zinc-500 whitespace-nowrap">
                   RUL:{' '}
                   <strong className={`font-semibold ${rulColorClass}`}>
-                    {asset.estimated_rul_hours.toFixed(0)} hrs
+                    ~{formatRulHours(asset.estimated_rul_hours)} hrs
                   </strong>
                 </span>
                 <span className="text-zinc-600 whitespace-nowrap">

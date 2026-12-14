@@ -12,6 +12,7 @@ from app.config import settings
 from app.db.session import get_db, Base, _seed_initial_users
 from app.db.models import Asset, User
 from app.services.predictor import predictor
+from app.services.simulator import build_seed_snapshots
 
 TEST_DB_URL = "sqlite+aiosqlite:///:memory:"
 
@@ -217,6 +218,24 @@ def test_list_assets():
     assert data[0]["asset_code"] == "EV-FLT-101"
 
 
+def test_canonical_seed_profiles_warning_and_critical():
+    predictor.load_artifacts()
+    by_code = {}
+    for idx, num in enumerate(range(101, 109)):
+        code = f"EV-FLT-{num}"
+        odo = float(25000 + idx * 12500)
+        snaps = build_seed_snapshots(idx, code, odo)
+        by_code[code] = predictor.predict(snaps[-1])
+
+    assert by_code["EV-FLT-103"].risk_tier == "WARNING"
+    assert 0.40 <= by_code["EV-FLT-103"].failure_probability < 0.70
+    assert by_code["EV-FLT-107"].risk_tier == "CRITICAL"
+    assert by_code["EV-FLT-107"].failure_probability >= 0.85
+    for healthy_code in ["EV-FLT-101", "EV-FLT-102", "EV-FLT-104", "EV-FLT-105", "EV-FLT-106", "EV-FLT-108"]:
+        assert by_code[healthy_code].risk_tier == "HEALTHY"
+        assert by_code[healthy_code].failure_probability < 0.40
+
+
 def test_predict_endpoint_high_risk():
     predictor.load_artifacts()
     payload = {
@@ -281,6 +300,13 @@ def test_predict_endpoint_high_risk():
     assert asset["current_risk_score"] < 0.40
     assert asset["predicted_failure_mode"] == "Nominal — No Fault"
     assert asset["odometer_km"] >= 75050.0
+
+    # Verify the active ticket opened for EV-FLT-101 was auto-closed on HEALTHY recovery
+    tickets_res = client.get("/api/v1/tickets", headers=headers)
+    assert tickets_res.status_code == 200
+    ev101_tickets = [t for t in tickets_res.json() if t["asset_code"] == "EV-FLT-101"]
+    assert len(ev101_tickets) >= 1
+    assert all(t["status"] == "resolved" for t in ev101_tickets)
 
 
 def test_predict_batch_csv():

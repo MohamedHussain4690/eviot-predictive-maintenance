@@ -55,43 +55,54 @@ Commercial electric delivery vans (`EV-FLT-101`–`EV-FLT-108`) face high operat
 
 ## 4. Model Benchmarks & Error Analysis
 
-All metrics below are directly recorded in [`backend/ml/artifacts/model_metrics.json`](backend/ml/artifacts/model_metrics.json) and [`backend/ml/artifacts/error_analysis_report.json`](backend/ml/artifacts/error_analysis_report.json) on a `5,959`-row vehicle-grouped (`GroupShuffleSplit` by `asset_code`) held-out validation split (`14.8%` positive failure rate).
+All metrics below are directly recorded in [`backend/ml/artifacts/model_metrics.json`](backend/ml/artifacts/model_metrics.json) and [`backend/ml/artifacts/error_analysis_report.json`](backend/ml/artifacts/error_analysis_report.json) using a **3-way 60% / 20% / 20% vehicle-grouped split** (`GroupShuffleSplit` by `asset_code` over `30,000` longitudinal trajectories):
+- **Train Split (`18,000` rows):** Fits all models and computes hazard calibration parameters (`anchor = 4.284`) strictly inside the training fold.
+- **Validation Split (`6,000` rows):** Performs model family selection (`XGBClassifier` vs. `LGBMClassifier` vs. `LogisticRegression`).
+- **Untouched Test Holdout (`6,000` rows, `13.83%` positive rate):** Computes final reported accuracy, calibration, RUL residuals, and operating slice metrics.
 
 ### Trained Artifact Summary
 
-| Task | Model Family | Validation Performance |
+| Task | Model Family | Holdout Test Performance |
 | :--- | :--- | :--- |
-| **48h Failure Classification** | `XGBClassifier` | **PR-AUC:** `0.8987` \| **ROC-AUC:** `0.9739` \| **F1:** `0.8012` \| **Brier:** `0.0411` \| **ECE:** `0.0082` |
-| **Remaining Useful Life (RUL)** | `LGBMRegressor` | **Overall MAE:** `29.02 hrs` \| **Critical (`< 50h`) MAE:** `27.95 hrs` (RMSE `59.34 hrs`) \| **Healthy (`>= 50h`) MAE:** `29.21 hrs` (RMSE `37.56 hrs`) |
-| **Failure Mode Attribution** | `RandomForestClassifier` | Multi-class (`Healthy`, `Battery`, `Thermal`, `Drivetrain`, accuracy `93.6%`) with probability & SHAP-backed non-healthy fallback when risk `>= 40%` |
+| **48h Failure Classification** | `XGBClassifier` | **PR-AUC:** `0.9127` \| **ROC-AUC:** `0.9800` \| **F1:** `0.8151` \| **Brier:** `0.0349` \| **10-Bin ECE:** `0.0054` |
+| **Remaining Useful Life (RUL)** | `LGBMRegressor` | **Overall MAE:** `27.19 hrs` (displayed rounded to `5h` with `±27h MAE`) \| **Critical (`< 50h`) MAE:** `23.55 hrs` (RMSE `47.53 hrs`) \| **Healthy (`>= 50h`) MAE:** `27.79 hrs` (RMSE `35.31 hrs`) |
+| **Failure Mode Attribution** | `RandomForestClassifier` | Balanced multi-class (`Healthy`, `Battery`, `Thermal`, `Drivetrain`) with probability & SHAP-backed non-healthy fallback when risk `>= 40%` |
 
-> **Honest Scope & Simulation Disclosure:** Raw Kaggle `Failure_Probability` labels have near-zero correlation with sensor physics, and clean clones do not bundle the 90MB CSV. Both [`_normalize_to_canonical_schema`](backend/ml/data_generator.py) and the fallback longitudinal generator [`_generate_synthetic_data`](backend/ml/data_generator.py) align lifetime `odometer_km` (`5k–145k km`), ambient temperature (`-10°C..42°C`), and ISO vibration (`0.4–9.8 mm/s`) before sampling 48-hour failure outcomes from unobserved latent defect + future route shocks. Reported benchmarks therefore evaluate **calibrated synthetic hazard & reliability recovery**, not field breakdown telemetry.
+> **Honest Scope & Simulation Disclosure:** Both training (`ml/train.py`) and live fleet telemetry serving read from the single unified stochastic vehicle trajectory distribution in [`backend/ml/data_generator.py`](backend/ml/data_generator.py) (`300` vehicles × `100` steps across `5k–145k km`, `-10°C..42°C` ambient, and `0.4–9.8 mm/s` ISO vibration), eliminating training-serving distribution skew while modeling unobserved latent defect state + stochastic route shocks. Reported benchmarks therefore evaluate **calibrated synthetic hazard & reliability recovery**, not field breakdown telemetry.
 
 ### Probability Calibration & Risk Tier Spread
 
-- **Validation Risk Tier Spread:** `HEALTHY (< 0.40)`: `84.5%` (`5,036`) · **`WARNING (0.40–0.69)`: `4.7%` (`280`)** · `CRITICAL (>= 0.70)`: `10.8%` (`643`)
-- **5-Bin Reliability Curve (`Brier = 0.0411`, `ECE = 0.0082`):**
-  * `0.0–0.2`: `4,742` rows · mean predicted `0.0203` vs. empirical `0.0173`
-  * `0.2–0.4`: `294` rows · mean predicted `0.2858` vs. empirical `0.2653`
-  * `0.4–0.6`: `191` rows · mean predicted `0.4960` vs. empirical `0.4398`
-  * `0.6–0.8`: `186` rows · mean predicted `0.7038` vs. empirical `0.6344`
-  * `0.8–1.0`: `546` rows · mean predicted `0.9416` vs. empirical `0.9505`
+- **Holdout Test Risk Tier Spread & Per-Tier Calibration:**
+  * **`HEALTHY (< 0.40)`:** `86.4%` (`5,183` rows) · mean predicted `0.0297` vs. empirical failure rate `0.0291`
+  * **`WARNING (0.40–0.69)`:** `3.7%` (`224` rows) · mean predicted `0.5631` vs. empirical failure rate `0.5804`
+  * **`CRITICAL (>= 0.70)`:** `9.9%` (`593` rows) · mean predicted `0.9242` vs. empirical failure rate `0.9258`
+- **10-Bin Reliability Curve (`Brier = 0.0349`, `ECE = 0.0054`):**
+  * `0.0–0.1`: `4,684` rows · mean `0.0099` vs. empirical `0.0096`
+  * `0.1–0.2`: `251` rows · mean `0.1450` vs. empirical `0.1235`
+  * `0.2–0.3`: `145` rows · mean `0.2444` vs. empirical `0.2207`
+  * `0.3–0.4`: `103` rows · mean `0.3475` vs. empirical `0.4175`
+  * `0.4–0.5`: `57` rows · mean `0.4550` vs. empirical `0.5439`
+  * `0.5–0.6`: `79` rows · mean `0.5509` vs. empirical `0.5316`
+  * `0.6–0.7`: `88` rows · mean `0.6441` vs. empirical `0.6477`
+  * `0.7–0.8`: `72` rows · mean `0.7443` vs. empirical `0.6944`
+  * `0.8–0.9`: `104` rows · mean `0.8543` vs. empirical `0.8654`
+  * `0.9–1.0`: `417` rows · mean `0.9727` vs. empirical `0.9808`
 
 ### Decision Threshold Calibration
 
 | Threshold | Operational Role | Precision | Recall | F1 | False Negative Rate | Confusion Matrix (`TN / FP / FN / TP`) |
 | :---: | :--- | :---: | :---: | :---: | :---: | :--- |
-| **`0.40`** | `WARNING` Early-Warning Trigger | `0.7811` | **`0.8184`** | `0.7993` | **`0.1816`** | `4876 / 202 / 160 / 721` |
-| **`0.50`** | Balanced Classification | `0.8289` | `0.7753` | **`0.8012`** | `0.2247` | `4937 / 141 / 198 / 683` |
-| **`0.70`** | `CRITICAL` & Auto-Ticket Trigger | **`0.9129`** | `0.6663` | `0.7703` | `0.3337` | `5022 / 56 / 294 / 587` |
+| **`0.40`** | `WARNING` Early-Warning Trigger | `0.8311` | **`0.8181`** | `0.8245` | **`0.1819`** | `5032 / 138 / 151 / 679` |
+| **`0.50`** | Balanced Classification | `0.8526` | `0.7807` | **`0.8151`** | `0.2193` | `5058 / 112 / 182 / 648` |
+| **`0.70`** | `CRITICAL` & Auto-Ticket Trigger | **`0.9258`** | `0.6614` | `0.7716` | `0.3386` | `5126 / 44 / 281 / 549` |
 
 ### Operating-Condition Slice Audit
 
-- **`aged_battery (soh < 75%)`:** `889` samples — **PR-AUC `0.9666`**, **Recall `0.9206`**
-- **`elevated_motor_heat (motor_temp > 70°C)`:** `915` samples — **PR-AUC `0.9123`**, **Recall `0.7696`**
-- **`high_ambient_heat (ambient_temp >= 30°C)`:** `462` samples — **PR-AUC `0.8951`**, **Recall `0.7538`**
-- **`high_vibration (vibration >= 4.0 mm/s)`:** `663` samples — **PR-AUC `0.9135`**, **Recall `0.7640`**
-- **`high_mileage (odometer >= 90,000 km)`:** `919` samples — **PR-AUC `0.9117`**, **Recall `0.7500`**
+- **`aged_battery (soh < 75%)`:** `1,566` samples — **PR-AUC `0.9566`**, **Recall `0.8617`**
+- **`elevated_motor_heat (motor_temp > 70°C)`:** `2,144` samples — **PR-AUC `0.9134`**, **Recall `0.7965`**
+- **`high_ambient_heat (ambient_temp >= 30°C)`:** `1,083` samples — **PR-AUC `0.9155`**, **Recall `0.8144`**
+- **`high_vibration (vibration >= 4.0 mm/s)`:** `1,199` samples — **PR-AUC `0.9575`**, **Recall `0.8342`**
+- **`high_mileage (odometer >= 90,000 km)`:** `758` samples — **PR-AUC `0.9824`**, **Recall `0.9272`**
 
 ---
 
@@ -158,7 +169,9 @@ Configure variables from [`.env.example`](.env.example):
 | `DATABASE_URL` | Backend | Async SQLAlchemy database URL | `sqlite+aiosqlite:///./predictive_maint.db` |
 | `CORS_ORIGINS` | Backend | Comma-separated allowed frontend origins (or `*`) | `https://your-frontend.vercel.app` |
 | `SECRET_KEY` | Backend | HS256 JWT signing secret (ephemeral per-process in dev when unset; mandatory in production) | `<SECURE_RANDOM_STRING>` |
-| `ENABLE_DEMO_AUTH` | Backend | Enables 1-click Demo Supervisor / Technician login buttons (`false` recommended in production) | `false` |
+| `ENABLE_DEMO_AUTH` | Backend | Enables 1-click Demo Supervisor / Technician login buttons (`false` by default in Docker Compose) | `false` |
+| `BOOTSTRAP_SUPERVISOR_EMAIL` | Backend | Optional bootstrap admin email created on first DB boot when `ENABLE_DEMO_AUTH=false` | `ops@fleet.example.com` |
+| `BOOTSTRAP_SUPERVISOR_PASSWORD` | Backend | Optional bootstrap admin password paired with `BOOTSTRAP_SUPERVISOR_EMAIL` | `<SECURE_PASSWORD>` |
 | `VITE_API_URL` | Frontend | Base URL of the deployed FastAPI API | `<YOUR_DEPLOYED_BACKEND_URL>/api/v1` |
 
 ### Deploy Backend on Render
@@ -185,10 +198,10 @@ Configure variables from [`.env.example`](.env.example):
 ### Run via Docker Compose
 
 ```bash
-docker compose up --build
+SECRET_KEY=<YOUR_RANDOM_SECRET> BOOTSTRAP_SUPERVISOR_EMAIL=ops@fleet.example.com BOOTSTRAP_SUPERVISOR_PASSWORD=<SECURE_PASSWORD> docker compose up --build
 ```
 
-The compose stack builds the FastAPI backend container and the Nginx-served Vite frontend container with `VITE_API_URL` injected at build time.
+By default, `docker-compose.yml` sets `ENABLE_DEMO_AUTH=false` so demo login accounts are disabled unless explicitly opted into (`ENABLE_DEMO_AUTH=true` for local UI evaluation). The compose stack builds the FastAPI backend container and the Nginx-served Vite frontend container with `VITE_API_URL` injected at build time.
 
 ### Local Development & Verification
 

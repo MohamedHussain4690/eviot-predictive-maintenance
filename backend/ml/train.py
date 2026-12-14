@@ -1,6 +1,6 @@
 """
 Leak-free MLflow benchmarking and joblib model export for EV predictive maintenance.
-Trains failure classifier, failure mode classifier, and RUL regressor with proper data splitting.
+Uses a strict 3-way vehicle-grouped split (60% train / 20% val selection / 20% untouched test holdout).
 """
 import json
 import os
@@ -19,7 +19,7 @@ import joblib
 import mlflow
 import mlflow.sklearn
 import numpy as np
-import pandas as pd
+from sklearn.compose import TransformedTargetRegressor
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import (
@@ -30,10 +30,8 @@ from sklearn.metrics import (
     mean_absolute_error,
     mean_squared_error
 )
-from sklearn.compose import TransformedTargetRegressor
 from sklearn.pipeline import Pipeline
 
-# Try importing XGBoost and LightGBM (optional dependencies)
 try:
     from xgboost import XGBClassifier
     XGBOOST_AVAILABLE = True
@@ -48,53 +46,48 @@ except ImportError:
     LIGHTGBM_AVAILABLE = False
     warnings.warn("LightGBM not available, using RandomForestRegressor for RUL")
 
-from ml.data_generator import load_and_split_data
+from ml.data_generator import load_and_three_way_split_data
 from ml.features import build_preprocessor, RAW_FEATURE_COLS
 
 
 def main():
     """
-    Train and export failure classification and RUL regression models with MLflow tracking.
+    Train classifiers and RUL regressor on train split, select model family on validation split,
+    and export unbiased final holdout metrics evaluated on the untouched third test split.
     """
-    # Set up paths
     artifacts_dir = Path(__file__).parent / 'artifacts'
     artifacts_dir.mkdir(exist_ok=True)
 
-    # Configure MLflow
     mlflow.set_tracking_uri("file:./mlruns")
     mlflow.set_experiment("EVIoT-Predictive-Maintenance-2026")
 
-    print("Loading and splitting data (vehicle-grouped)...")
+    print("Loading and splitting unified longitudinal fleet data (60/20/20 vehicle-grouped)...")
     (
-        X_train, X_test,
-        y_failure_train, y_failure_test,
-        y_mode_train, y_mode_test,
-        y_rul_train, y_rul_test,
+        X_train, X_val, X_test,
+        y_failure_train, y_failure_val, y_failure_test,
+        y_mode_train, y_mode_val, y_mode_test,
+        y_rul_train, y_rul_val, y_rul_test,
         df,
-    ) = load_and_split_data(RAW_FEATURE_COLS)
+        train_anchor,
+    ) = load_and_three_way_split_data(RAW_FEATURE_COLS)
 
-    print(f"Dataset: {len(df)} rows, {df['failure_within_48h'].mean():.1%} failure rate")
-    print(f"Train: {len(X_train)} | Test: {len(X_test)}")
+    print(f"Dataset: {len(df)} rows | Train-only anchor={train_anchor:.3f} | Failure rate={df['failure_within_48h'].mean():.1%}")
+    print(f"Split -> Train: {len(X_train)} | Val (selection): {len(X_val)} | Test (holdout): {len(X_test)}")
 
     # -----------------------------
     # 1. FAILURE BINARY CLASSIFIER
     # -----------------------------
     print("\n=== Training Failure Classifiers ===")
 
-    best_pr_auc = 0.0
+    best_val_pr_auc = 0.0
     best_classifier = None
-    best_metrics = {}
+    best_name = ""
 
     classifiers = [
-        ("Logistic Regression", LogisticRegression(
-            max_iter=1000, random_state=42
-        )),
-        ("Random Forest", RandomForestClassifier(
-            n_estimators=150, random_state=42, n_jobs=-1
-        ))
+        ("Logistic Regression", LogisticRegression(max_iter=1000, random_state=42)),
+        ("Random Forest", RandomForestClassifier(n_estimators=150, random_state=42, n_jobs=-1)),
     ]
 
-    # Add XGBoost trained under unweighted log-loss so predicted probabilities stay calibrated
     if XGBOOST_AVAILABLE:
         classifiers.append((
             "XGBoost",
@@ -112,83 +105,67 @@ def main():
 
     for clf_name, clf in classifiers:
         print(f"\nTraining {clf_name}...")
-
         with mlflow.start_run(run_name=f"failure_clf_{clf_name.lower().replace(' ', '_')}"):
-            # Build full pipeline (leak-free: preprocessor fits only on train)
             pipeline = Pipeline([
                 ('preprocessor', build_preprocessor()),
                 ('classifier', clf)
             ])
-
-            # Train
             pipeline.fit(X_train, y_failure_train)
 
-            # Predict
-            y_pred = pipeline.predict(X_test)
-            y_proba = pipeline.predict_proba(X_test)[:, 1]
+            val_pred = pipeline.predict(X_val)
+            val_proba = pipeline.predict_proba(X_val)[:, 1]
+            val_roc = roc_auc_score(y_failure_val, val_proba)
+            val_pr = average_precision_score(y_failure_val, val_proba)
+            val_f1 = f1_score(y_failure_val, val_pred)
+            val_brier = brier_score_loss(y_failure_val, val_proba)
 
-            # Evaluate discrimination + probability calibration (Brier score)
-            roc_auc = roc_auc_score(y_failure_test, y_proba)
-            pr_auc = average_precision_score(y_failure_test, y_proba)
-            f1 = f1_score(y_failure_test, y_pred)
-            brier = brier_score_loss(y_failure_test, y_proba)
-
-            print(f"  ROC-AUC: {roc_auc:.4f} | PR-AUC: {pr_auc:.4f} | F1: {f1:.4f} | Brier: {brier:.4f}")
-
-            # Log to MLflow
+            print(f"  [Val]  ROC-AUC: {val_roc:.4f} | PR-AUC: {val_pr:.4f} | F1: {val_f1:.4f} | Brier: {val_brier:.4f}")
             mlflow.log_params({"model": clf_name})
             mlflow.log_metrics({
-                "roc_auc": roc_auc,
-                "pr_auc": pr_auc,
-                "f1_score": f1,
-                "brier_score": brier,
+                "val_roc_auc": val_roc,
+                "val_pr_auc": val_pr,
+                "val_f1_score": val_f1,
+                "val_brier_score": val_brier,
             })
 
-            # Track best model by PR-AUC
-            if pr_auc > best_pr_auc:
-                best_pr_auc = pr_auc
+            if val_pr > best_val_pr_auc:
+                best_val_pr_auc = val_pr
                 best_classifier = pipeline
-                best_metrics = {
-                    "model": clf_name,
-                    "roc_auc": roc_auc,
-                    "pr_auc": pr_auc,
-                    "f1_score": f1,
-                    "brier_score": brier,
-                }
+                best_name = clf_name
 
-    # Export best failure classifier
-    print(f"\nBest classifier: {best_metrics['model']} (PR-AUC: {best_pr_auc:.4f})")
+    # Evaluate selected classifier strictly on untouched 3rd test holdout
+    test_pred = best_classifier.predict(X_test)
+    test_proba = best_classifier.predict_proba(X_test)[:, 1]
+    holdout_roc_auc = roc_auc_score(y_failure_test, test_proba)
+    holdout_pr_auc = average_precision_score(y_failure_test, test_proba)
+    holdout_f1 = f1_score(y_failure_test, test_pred)
+    holdout_brier = brier_score_loss(y_failure_test, test_proba)
+
+    print(f"\nBest classifier (selected on val): {best_name} | Holdout Test PR-AUC: {holdout_pr_auc:.4f} | ROC-AUC: {holdout_roc_auc:.4f} | Brier: {holdout_brier:.4f}")
     joblib.dump(best_classifier, artifacts_dir / 'failure_classifier.joblib')
 
     # -----------------------------
     # 2. FAILURE MODE CLASSIFIER
     # -----------------------------
     print("\n=== Training Failure Mode Classifier ===")
-
     with mlflow.start_run(run_name="failure_mode_classifier"):
         mode_pipeline = Pipeline([
             ('preprocessor', build_preprocessor()),
-            ('classifier', RandomForestClassifier(
-                n_estimators=150, random_state=42, n_jobs=-1
-            ))
+            ('classifier', RandomForestClassifier(n_estimators=150, random_state=42, n_jobs=-1))
         ])
-
         mode_pipeline.fit(X_train, y_mode_train)
         y_mode_pred = mode_pipeline.predict(X_test)
-
-        mode_accuracy = (y_mode_pred == y_mode_test).mean()
-        print(f"  Accuracy: {mode_accuracy:.4f}")
-
+        mode_accuracy = float((y_mode_pred == y_mode_test).mean())
+        print(f"  [Holdout] Accuracy: {mode_accuracy:.4f}")
         mlflow.log_params({"model": "RandomForestClassifier", "task": "failure_mode"})
-        mlflow.log_metrics({"accuracy": mode_accuracy})
+        mlflow.log_metrics({"holdout_accuracy": mode_accuracy})
 
     joblib.dump(mode_pipeline, artifacts_dir / 'failure_mode_classifier.joblib')
 
     # -----------------------------
-    # 3. RUL REGRESSOR
+    # 3. RUL REGRESSOR (non-negative log1p/expm1 target)
     # -----------------------------
     print("\n=== Training RUL Regressor ===")
-
     with mlflow.start_run(run_name="rul_regressor"):
         if LIGHTGBM_AVAILABLE:
             rul_estimator = LGBMRegressor(random_state=42, n_estimators=150, verbose=-1)
@@ -206,37 +183,32 @@ def main():
                 inverse_func=np.expm1,
             ))
         ])
-
         rul_pipeline.fit(X_train, y_rul_train)
         y_rul_pred = rul_pipeline.predict(X_test)
-
-        mae = mean_absolute_error(y_rul_test, y_rul_pred)
-        rmse = np.sqrt(mean_squared_error(y_rul_test, y_rul_pred))
-
-        print(f"  MAE: {mae:.2f} hours | RMSE: {rmse:.2f} hours")
-
+        mae = float(mean_absolute_error(y_rul_test, y_rul_pred))
+        rmse = float(np.sqrt(mean_squared_error(y_rul_test, y_rul_pred)))
+        print(f"  [Holdout] MAE: {mae:.2f} hours | RMSE: {rmse:.2f} hours")
         mlflow.log_params({"model": model_name, "task": "rul_regression"})
-        mlflow.log_metrics({"mae": mae, "rmse": rmse})
+        mlflow.log_metrics({"holdout_mae": mae, "holdout_rmse": rmse})
 
     joblib.dump(rul_pipeline, artifacts_dir / 'rul_regressor.joblib')
 
     # -----------------------------
-    # 4. EXPORT METRICS JSON
+    # 4. EXPORT HOLDOUT METRICS JSON
     # -----------------------------
     metrics_summary = {
-        "pr_auc": best_pr_auc,
-        "roc_auc": best_metrics["roc_auc"],
-        "f1_score": best_metrics["f1_score"],
-        "brier_score": best_metrics["brier_score"],
+        "pr_auc": float(holdout_pr_auc),
+        "roc_auc": float(holdout_roc_auc),
+        "f1_score": float(holdout_f1),
+        "brier_score": float(holdout_brier),
         "rul_mae": mae,
-        "feature_names": RAW_FEATURE_COLS
+        "feature_names": RAW_FEATURE_COLS,
     }
-
     with open(artifacts_dir / 'model_metrics.json', 'w') as f:
         json.dump(metrics_summary, f, indent=2)
 
     print(f"\n[OK] All artifacts exported to {artifacts_dir}")
-    print(f"[OK] PR-AUC: {best_pr_auc:.4f}")
+    print(f"[OK] Holdout PR-AUC: {holdout_pr_auc:.4f}")
 
 
 if __name__ == "__main__":

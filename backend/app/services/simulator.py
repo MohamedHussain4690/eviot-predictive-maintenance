@@ -6,6 +6,55 @@ import random
 from app.schemas.telemetry import TelemetryInput
 
 
+def build_seed_snapshots(idx: int, asset_code: str, odometer_km: float) -> list[TelemetryInput]:
+    """Canonical initial 3-step telemetry snapshots (-40m, -20m, now) shared by DB seeding and simulator."""
+    if asset_code == "EV-FLT-107":
+        snapshots = [
+            (66.0, 32.0, 58.0, 26.0, 740, 76.0, 4400.0, 250.0, 82.0, 6.4, 80.0, 29.0),
+            (64.0, 28.0, 63.0, 28.0, 745, 81.0, 4700.0, 270.0, 81.0, 7.2, 84.0, 28.5),
+            (62.0, 24.0, 68.0, 29.0, 750, 84.0, 4900.0, 290.0, 80.0, 8.1, 88.0, 28.0),
+        ]
+    elif asset_code == "EV-FLT-103":
+        snapshots = [
+            (76.5, 52.0, 52.0, 26.5, 514, 71.0, 3800.0, 230.0, 87.5, 4.0, 62.0, 31.2),
+            (75.2, 49.0, 54.5, 27.5, 517, 73.0, 3900.0, 238.0, 86.8, 4.25, 64.0, 30.8),
+            (74.0, 46.0, 57.0, 28.0, 520, 75.0, 4000.0, 245.0, 86.0, 4.5, 66.0, 30.5),
+        ]
+    else:
+        soh_base = 95.0 - (idx % 3) * 3.0
+        temp_base = 29.0 + (idx % 3) * 3.5
+        vib_base = 1.2 + (idx % 3) * 0.45
+        wear_base = 16.0 + (idx % 3) * 9.0
+        cycles = 130 + idx * 45
+        snapshots = [
+            (soh_base + 0.4, 84.0, temp_base - 1.5, 22.0, cycles, 44.0 + idx * 2, 2200.0, 125.0, 95.0, vib_base, wear_base, 33.5),
+            (soh_base + 0.2, 79.0, temp_base - 0.5, 23.0, cycles + 1, 46.0 + idx * 2, 2400.0, 135.0, 94.5, vib_base + 0.1, wear_base + 0.3, 33.2),
+            (soh_base, 74.0, temp_base, 24.0, cycles + 2, 48.0 + idx * 2, 2500.0, 145.0, 94.0, vib_base + 0.2, wear_base + 0.6, 33.0),
+        ]
+
+    inputs: list[TelemetryInput] = []
+    for step_idx, s in enumerate(snapshots):
+        inputs.append(
+            TelemetryInput(
+                asset_code=asset_code,
+                battery_soh_pct=s[0],
+                battery_soc_pct=s[1],
+                cell_temp_c=s[2],
+                ambient_temp_c=s[3],
+                charge_cycles=int(s[4]),
+                motor_temp_c=s[5],
+                motor_rpm=s[6],
+                motor_torque_nm=s[7],
+                inverter_efficiency_pct=s[8],
+                vibration_rms_mms=s[9],
+                brake_pad_wear_pct=s[10],
+                tire_pressure_psi=s[11],
+                odometer_km=round(odometer_km - (2 - step_idx) * 4.5, 1),
+            )
+        )
+    return inputs
+
+
 class TelemetrySimulator:
     """Maintains per-vehicle physical state across consecutive simulation ticks."""
 
@@ -17,25 +66,37 @@ class TelemetrySimulator:
         }
         self._vehicle_states: dict[str, dict] = {}
         for idx, code in enumerate(self.asset_codes):
-            self._vehicle_states[code] = self._build_initial_state(idx)
+            self._vehicle_states[code] = self._build_initial_state(idx, code)
 
-    def _build_initial_state(self, idx: int) -> dict:
-        """Create realistic baseline vehicle state spanning healthy to aging units."""
-        # Seed varied initial wear across vehicles (some healthy, some moderately aged)
-        tier = idx % 3
-        soh = 95.0 - tier * 7.5
-        cycles = 120 + idx * 55
-        brake_wear = 18.0 + tier * 20.0
+    def _build_initial_state(self, idx: int, asset_code: str | None = None) -> dict:
+        """Create baseline vehicle state aligned with canonical seeded fleet snapshots."""
+        code = asset_code or f"EV-FLT-{101 + idx}"
+        odo = self._odometers.get(code, float(25000 + idx * 12500))
+        latest = build_seed_snapshots(idx, code, odo)[-1]
+        return self._state_from_telemetry(latest)
+
+    def _state_from_telemetry(self, t: TelemetryInput) -> dict:
+        """Convert a telemetry reading into simulator physical state so live ticks stay continuous."""
+        wear_factor = max(0.0, (82.0 - t.battery_soh_pct) / 25.0) + max(0.0, (t.brake_pad_wear_pct - 55.0) / 40.0)
+        inferred_base_vib = max(0.5, min(6.0, t.vibration_rms_mms - wear_factor * 1.8 - 0.4))
         return {
-            "battery_soh_pct": soh,
-            "battery_soc_pct": 80.0 - tier * 12.0,
-            "ambient_temp_c": 22.0 + (idx % 4) * 3.0,
-            "charge_cycles": cycles,
-            "brake_pad_wear_pct": brake_wear,
-            "base_vibration_mms": 1.1 + tier * 0.65,
-            "tire_pressure_psi": 34.0 - tier * 1.0,
+            "battery_soh_pct": float(t.battery_soh_pct),
+            "battery_soc_pct": float(t.battery_soc_pct),
+            "ambient_temp_c": float(t.ambient_temp_c),
+            "charge_cycles": int(t.charge_cycles),
+            "brake_pad_wear_pct": float(t.brake_pad_wear_pct),
+            "base_vibration_mms": float(round(inferred_base_vib, 2)),
+            "tire_pressure_psi": float(t.tire_pressure_psi),
             "stress_streak": 0,
         }
+
+    def sync_vehicle_from_telemetry(self, telemetry: TelemetryInput) -> None:
+        """Synchronize simulator state and odometer with external/DB telemetry updates."""
+        code = telemetry.asset_code
+        existing_odo = self._odometers.get(code, 0.0)
+        if telemetry.odometer_km > 0:
+            self._odometers[code] = max(existing_odo, float(telemetry.odometer_km))
+        self._vehicle_states[code] = self._state_from_telemetry(telemetry)
 
     def reset_vehicle_state(self, asset_code: str, odometer_km: float | None = None):
         """Reset per-vehicle simulator state to nominal post-repair baseline."""

@@ -114,3 +114,11 @@ export function formatShapSummaryChips(summary: string | null | undefined, maxIt
 
   return chips;
 }
+
+/** Held-out RUL MAE (~27 hrs on untouched test holdout) for prediction intervals. */
+export const RUL_MAE_HOURS = 27;
+
+/** Round predicted RUL hours to nearest 5h increment to avoid false sub-hour precision. */
+export function formatRulHours(hours: number): number {
+  return Math.max(0, Math.round(hours / 5) * 5);
+}

@@ -11,6 +11,7 @@ from app.config import settings
 from app.db.models import Base, User, Asset, TelemetryLog, MaintenanceTicket
 from app.schemas.telemetry import TelemetryInput
 from app.services.predictor import predictor, infer_failure_mode_from_features
+from app.services.simulator import build_seed_snapshots, simulator
 
 # Default SQLite async URL loaded via centralized Settings
 DATABASE_URL = settings.database_url
@@ -59,52 +60,7 @@ def _ensure_asset_columns(sync_conn):
             )
 
 
-def _seed_profile_for_asset(idx: int, asset_code: str, odometer_km: float) -> list[TelemetryInput]:
-    """Build 3 realistic historical snapshots (-40m, -20m, now) for an initial seeded vehicle."""
-    # Give EV-FLT-103 warning wear, EV-FLT-107 critical fault, and others healthy-to-moderate profiles
-    if asset_code == "EV-FLT-107":
-        snapshots = [
-            (66.0, 32.0, 58.0, 26.0, 740, 76.0, 4400.0, 250.0, 82.0, 6.4, 80.0, 29.0),
-            (64.0, 28.0, 63.0, 28.0, 745, 81.0, 4700.0, 270.0, 81.0, 7.2, 84.0, 28.5),
-            (62.0, 24.0, 68.0, 29.0, 750, 84.0, 4900.0, 290.0, 80.0, 8.1, 88.0, 28.0),
-        ]
-    elif asset_code == "EV-FLT-103":
-        snapshots = [
-            (80.0, 62.0, 46.0, 25.0, 470, 65.0, 3500.0, 200.0, 89.0, 3.3, 56.0, 31.5),
-            (78.0, 56.0, 50.0, 27.0, 475, 69.0, 3700.0, 220.0, 88.0, 3.8, 60.0, 31.0),
-            (76.0, 48.0, 54.0, 28.0, 480, 73.0, 3900.0, 235.0, 87.0, 4.4, 65.0, 30.8),
-        ]
-    else:
-        soh_base = 95.0 - (idx % 3) * 3.0
-        temp_base = 29.0 + (idx % 3) * 3.5
-        vib_base = 1.2 + (idx % 3) * 0.45
-        wear_base = 16.0 + (idx % 3) * 9.0
-        cycles = 130 + idx * 45
-        snapshots = [
-            (soh_base + 0.4, 84.0, temp_base - 1.5, 22.0, cycles, 44.0 + idx * 2, 2200.0, 125.0, 95.0, vib_base, wear_base, 33.5),
-            (soh_base + 0.2, 79.0, temp_base - 0.5, 23.0, cycles + 1, 46.0 + idx * 2, 2400.0, 135.0, 94.5, vib_base + 0.1, wear_base + 0.3, 33.2),
-            (soh_base, 74.0, temp_base, 24.0, cycles + 2, 48.0 + idx * 2, 2500.0, 145.0, 94.0, vib_base + 0.2, wear_base + 0.6, 33.0),
-        ]
-
-    inputs = []
-    for step_idx, s in enumerate(snapshots):
-        inputs.append(TelemetryInput(
-            asset_code=asset_code,
-            battery_soh_pct=s[0],
-            battery_soc_pct=s[1],
-            cell_temp_c=s[2],
-            ambient_temp_c=s[3],
-            charge_cycles=int(s[4]),
-            motor_temp_c=s[5],
-            motor_rpm=s[6],
-            motor_torque_nm=s[7],
-            inverter_efficiency_pct=s[8],
-            vibration_rms_mms=s[9],
-            brake_pad_wear_pct=s[10],
-            tire_pressure_psi=s[11],
-            odometer_km=round(odometer_km - (2 - step_idx) * 4.5, 1),
-        ))
-    return inputs
+_seed_profile_for_asset = build_seed_snapshots
 
 
 async def _seed_initial_users(session: AsyncSession, app_settings) -> None:
@@ -197,6 +153,7 @@ async def init_db():
 
             for idx, asset in enumerate(assets):
                 snapshots = _seed_profile_for_asset(idx, asset.asset_code, asset.odometer_km)
+                simulator.sync_vehicle_from_telemetry(snapshots[-1])
                 for step_idx, snap in enumerate(snapshots):
                     pred = predictor.predict(snap)
                     ts = now - timedelta(minutes=(2 - step_idx) * 20)
@@ -245,12 +202,19 @@ async def init_db():
                     a.predicted_failure_mode = "Battery"
                     dirty = True
 
+                # Sync simulator odometer baseline with persisted DB asset
+                if a.odometer_km > 0:
+                    simulator._odometers[a.asset_code] = max(
+                        simulator._odometers.get(a.asset_code, 0.0), float(a.odometer_km)
+                    )
+
                 # Backfill 3 real scored telemetry logs if a fleet asset has none yet
                 log_res = await session.execute(
                     select(TelemetryLog.id).where(TelemetryLog.asset_id == a.id).limit(1)
                 )
                 if log_res.scalar_one_or_none() is None:
                     snapshots = _seed_profile_for_asset(idx, a.asset_code, a.odometer_km)
+                    simulator.sync_vehicle_from_telemetry(snapshots[-1])
                     for step_idx, snap in enumerate(snapshots):
                         pred = predictor.predict(snap)
                         ts = now - timedelta(minutes=(2 - step_idx) * 20)
