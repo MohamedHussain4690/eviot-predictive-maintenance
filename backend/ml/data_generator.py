@@ -202,6 +202,31 @@ def _generate_synthetic_feature_trajectories(seed: int = 42, n_samples: int = 30
     return pd.DataFrame(rows)
 
 
+def compute_training_drift_baselines(
+    cols: tuple[str, ...] = (
+        'battery_soh_pct',
+        'cell_temp_c',
+        'motor_temp_c',
+        'vibration_rms_mms',
+        'motor_torque_nm',
+        'odometer_km',
+    ),
+    seed: int = 42,
+    n_samples: int = 30000,
+) -> dict[str, dict[str, float]]:
+    """Derive mean, std, min, and max baselines directly from the unified generator distribution."""
+    df = _generate_synthetic_feature_trajectories(seed=seed, n_samples=n_samples)
+    return {
+        col: {
+            "mean": round(float(df[col].mean()), 2),
+            "std": round(float(df[col].std()), 2),
+            "min": round(float(df[col].min()), 2),
+            "max": round(float(df[col].max()), 2),
+        }
+        for col in cols
+    }
+
+
 def _generate_synthetic_data(seed: int = 42, n_samples: int = 30000) -> pd.DataFrame:
     """Generate longitudinal EV trajectories with default physical anchor (matches split anchor)."""
     rng = np.random.default_rng(seed)
