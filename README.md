@@ -130,7 +130,7 @@ predictive-maintenance-portal/
 │   │   ├── train.py                  # MLflow benchmarking & artifact export
 │   │   └── error_analysis.py         # Threshold, residual, and slice audit suite
 │   ├── tests/                        # Pytest suite (API, feature pipeline, training artifacts)
-│   ├── Dockerfile                    # Python 3.11 FastAPI container
+│   ├── Dockerfile                    # Python 3.12 FastAPI container
 │   └── requirements.txt              # Pinned Python dependencies
 ├── frontend/
 │   ├── src/

@@ -1,7 +1,8 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { Asset, AuthUser, HealthStatus } from './types/telemetry';
+import { Asset, AuthUser, DriftStatus, HealthStatus } from './types/telemetry';
 import {
   getAssets,
+  getDriftStatus,
   getHealth,
   simulateTick,
   loginUser,
@@ -23,6 +24,7 @@ export function App() {
   const [assets, setAssets] = useState<Asset[]>([]);
   const [selectedAsset, setSelectedAsset] = useState<Asset | null>(null);
   const [health, setHealth] = useState<HealthStatus | null>(null);
+  const [driftStatus, setDriftStatus] = useState<DriftStatus | null>(null);
   const [authUser, setAuthUser] = useState<AuthUser | null>(null);
   const [authChecking, setAuthChecking] = useState<boolean>(true);
   const [loginEmail, setLoginEmail] = useState<string>('');
@@ -46,15 +48,21 @@ export function App() {
     setAuthUser(null);
     setAssets([]);
     setSelectedAsset(null);
+    setDriftStatus(null);
     setAuthError(message);
   }, []);
 
   const loadData = useCallback(async (preferredAssetCode?: string) => {
     setLoading(true);
     try {
-      const [assetsData, healthData] = await Promise.all([getAssets(), getHealth()]);
+      const [assetsData, healthData, driftData] = await Promise.all([
+        getAssets(),
+        getHealth(),
+        getDriftStatus().catch(() => null),
+      ]);
       setAssets(assetsData);
       setHealth(healthData);
+      if (driftData) setDriftStatus(driftData);
       setErrorBanner(null);
       if (assetsData.length > 0) {
         setSelectedAsset(prev => {
@@ -157,6 +165,7 @@ export function App() {
     setAuthUser(null);
     setAssets([]);
     setSelectedAsset(null);
+    setDriftStatus(null);
     setErrorBanner(null);
     setAuthError(null);
   };
@@ -346,6 +355,7 @@ export function App() {
         assets={assets}
         modelPrAuc={modelPrAuc}
         modelLoaded={modelLoaded}
+        driftStatus={driftStatus}
         isTicking={isTicking}
         role={role}
         userEmail={authUser.email}

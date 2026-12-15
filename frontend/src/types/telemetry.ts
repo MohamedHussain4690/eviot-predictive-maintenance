@@ -155,3 +155,11 @@ export interface HealthStatus {
     rul_mae?: number;
   };
 }
+
+export interface DriftStatus {
+  status: 'nominal' | 'drifted' | string;
+  evaluated_logs: number;
+  evaluated_assets: number;
+  max_abs_z_shift: number;
+  out_of_envelope_rate: number;
+}

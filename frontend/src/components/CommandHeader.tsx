@@ -1,12 +1,13 @@
 import React from 'react';
 import { Activity, ShieldAlert, AlertTriangle, Zap, Play, Radio, Upload, LogOut } from 'lucide-react';
-import { Asset } from '../types/telemetry';
+import { Asset, DriftStatus } from '../types/telemetry';
 import { getRiskTier, formatRulHours } from '../lib/risk';
 
 interface CommandHeaderProps {
   assets: Asset[];
   modelPrAuc?: number | null;
   modelLoaded?: boolean;
+  driftStatus?: DriftStatus | null;
   isTicking?: boolean;
   role: 'supervisor' | 'technician';
   userEmail?: string;
@@ -23,6 +24,7 @@ export const CommandHeader: React.FC<CommandHeaderProps> = ({
   assets,
   modelPrAuc = null,
   modelLoaded = false,
+  driftStatus = null,
   isTicking = false,
   role,
   userEmail,
@@ -62,6 +64,19 @@ export const CommandHeader: React.FC<CommandHeaderProps> = ({
             {modelPrAuc != null ? `PR-AUC ${modelPrAuc.toFixed(4)}` : 'PR-AUC N/A'}
           </span>
         </div>
+
+        {driftStatus && (
+          <span
+            title={`Telemetry drift check across ${driftStatus.evaluated_logs} logs (max |z|=${driftStatus.max_abs_z_shift}, OOR=${(driftStatus.out_of_envelope_rate * 100).toFixed(1)}%)`}
+            className={`hidden 2xl:inline-flex items-center px-2 py-1 rounded text-[10px] font-mono font-semibold border whitespace-nowrap shrink-0 ${
+              driftStatus.status === 'nominal'
+                ? 'bg-emerald-950/60 text-emerald-400 border-emerald-500/30'
+                : 'bg-amber-950/70 text-amber-400 border-amber-500/40'
+            }`}
+          >
+            {driftStatus.status === 'nominal' ? 'DRIFT NOMINAL' : 'DRIFT ALERT'}
+          </span>
+        )}
       </div>
 
       {/* Fleet Telemetry Inline Counters */}

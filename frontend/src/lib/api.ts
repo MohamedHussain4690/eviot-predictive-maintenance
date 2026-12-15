@@ -12,6 +12,7 @@ import {
   ShapDriver,
   AuthResponse,
   AuthUser,
+  DriftStatus,
 } from '../types/telemetry';
 
 const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://127.0.0.1:8000/api/v1';
@@ -108,6 +109,11 @@ export async function getHealth(): Promise<HealthStatus> {
 
 export async function getAssets(): Promise<Asset[]> {
   const res = await apiFetch('/assets', {}, 'Failed to fetch assets');
+  return res.json();
+}
+
+export async function getDriftStatus(): Promise<DriftStatus> {
+  const res = await apiFetch('/monitoring/drift', {}, 'Failed to fetch drift status');
   return res.json();
 }
 
