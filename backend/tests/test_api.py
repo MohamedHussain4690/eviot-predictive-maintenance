@@ -95,6 +95,18 @@ def test_health_endpoint():
     assert "metrics" in data
 
 
+def test_monitoring_drift_endpoint():
+    client = TestClient(app)
+    headers = _auth_headers(client, "supervisor")
+    res = client.get("/api/v1/monitoring/drift", headers=headers)
+    assert res.status_code == 200
+    body = res.json()
+    assert body["status"] in ("nominal", "drifted")
+    assert "out_of_envelope_rate" in body
+    assert "battery_soh_pct" in body["features"]
+    assert "odometer_km" in body["features"]
+
+
 def test_protected_routes_require_auth():
     client = TestClient(app)
     assert client.get("/api/v1/assets").status_code == 401

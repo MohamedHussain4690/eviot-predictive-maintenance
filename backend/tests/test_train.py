@@ -99,7 +99,7 @@ def test_mlflow_experiment_tracking_created(tmp_path):
 
 
 def test_model_tracks_generator_label():
-    """Verify live simulator trajectories track expected generator hazard probabilities within 0.10 MAE."""
+    """Verify live simulator trajectories stay in-manifold and track generator probabilities within 0.02 MAE."""
     import numpy as np
     from ml.data_generator import compute_expected_failure_prob, load_and_three_way_split_data
     from ml.features import RAW_FEATURE_COLS
@@ -117,7 +117,12 @@ def test_model_tracks_generator_label():
     preds = np.array([service.predict(t).failure_probability for t in ticks])
     expected_probs = compute_expected_failure_prob(ticks_df, anchor=train_anchor)
 
+    cycles_per_1k_km = ticks_df["charge_cycles"] / (ticks_df["odometer_km"] / 1000.0)
+    assert float(cycles_per_1k_km.max()) <= 10.5, (
+        f"Simulator cycle/odometer ratio leaked out of manifold: {float(cycles_per_1k_km.max()):.2f} > 10.5"
+    )
+
     mean_abs_diff = float(np.mean(np.abs(preds - expected_probs)))
-    assert mean_abs_diff < 0.10, f"Model-simulator probability drift {mean_abs_diff:.4f} >= 0.10"
+    assert mean_abs_diff < 0.02, f"Model-simulator probability drift {mean_abs_diff:.4f} >= 0.02"
     assert (preds < 0.40).any(), "Expected HEALTHY ticks across 300-tick simulation"
     assert (preds >= 0.70).any(), "Expected CRITICAL ticks across aging trajectories"

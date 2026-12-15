@@ -6,30 +6,46 @@ import random
 from app.schemas.telemetry import TelemetryInput
 
 
+def _cycles_for_odometer(odometer_km: float, ratio: float = 6.5) -> int:
+    """Derive lifetime charge cycles proportional to odometer within the training envelope (5.0-9.5/1k km)."""
+    clamped_ratio = min(9.5, max(5.0, ratio))
+    return max(40, int(round((max(5000.0, odometer_km) / 1000.0) * clamped_ratio)))
+
+
+def _soh_for_cycles(cycles: int, soh_offset: float = 0.0) -> float:
+    """Derive physically consistent battery SoH (%) from charge cycles using the unified curve."""
+    return round(min(100.0, max(42.0, 98.5 - cycles * 0.024 + soh_offset)), 2)
+
+
 def build_seed_snapshots(idx: int, asset_code: str, odometer_km: float) -> list[TelemetryInput]:
     """Canonical initial 3-step telemetry snapshots (-40m, -20m, now) shared by DB seeding and simulator."""
     if asset_code == "EV-FLT-107":
+        cycles_now = _cycles_for_odometer(odometer_km, 7.5)
+        soh_now = _soh_for_cycles(cycles_now, soh_offset=-16.0)
         snapshots = [
-            (66.0, 32.0, 58.0, 26.0, 740, 76.0, 4400.0, 250.0, 82.0, 6.4, 80.0, 29.0),
-            (64.0, 28.0, 63.0, 28.0, 745, 81.0, 4700.0, 270.0, 81.0, 7.2, 84.0, 28.5),
-            (62.0, 24.0, 68.0, 29.0, 750, 84.0, 4900.0, 290.0, 80.0, 8.1, 88.0, 28.0),
+            (min(100.0, soh_now + 2.0), 32.0, 58.0, 26.0, cycles_now - 4, 76.0, 4400.0, 250.0, 82.0, 6.4, 80.0, 29.0),
+            (min(100.0, soh_now + 1.0), 28.0, 63.0, 28.0, cycles_now - 2, 81.0, 4700.0, 270.0, 81.0, 7.2, 84.0, 28.5),
+            (soh_now, 24.0, 68.0, 29.0, cycles_now, 84.0, 4900.0, 290.0, 80.0, 8.1, 88.0, 28.0),
         ]
     elif asset_code == "EV-FLT-103":
+        cycles_now = _cycles_for_odometer(odometer_km, 8.4)
+        soh_now = _soh_for_cycles(cycles_now, soh_offset=-2.0)
         snapshots = [
-            (73.0, 48.0, 56.0, 26.5, 610, 74.0, 3950.0, 240.0, 86.5, 4.7, 66.0, 30.8),
-            (72.0, 45.0, 58.0, 27.5, 618, 76.0, 4050.0, 246.0, 85.8, 4.9, 68.0, 30.4),
-            (71.0, 42.0, 59.5, 28.0, 625, 77.5, 4100.0, 250.0, 85.0, 5.1, 69.5, 30.0),
+            (min(100.0, soh_now + 0.6), 45.0, 44.0, 19.5, cycles_now - 4, 70.0, 4200.0, 285.0, 92.2, 7.6, 76.0, 33.4),
+            (min(100.0, soh_now + 0.3), 35.0, 45.5, 19.8, cycles_now - 2, 72.0, 4325.0, 296.0, 91.8, 7.9, 78.0, 33.2),
+            (soh_now, 25.0, 47.0, 20.0, cycles_now, 74.0, 4450.0, 308.0, 91.5, 8.2, 80.0, 33.0),
         ]
     else:
-        soh_base = 95.0 - (idx % 3) * 3.0
+        ratio = 5.5 + (idx % 3) * 1.1
+        cycles = _cycles_for_odometer(odometer_km, ratio)
+        soh_base = _soh_for_cycles(cycles, soh_offset=2.0)
         temp_base = 29.0 + (idx % 3) * 3.5
         vib_base = 1.2 + (idx % 3) * 0.45
         wear_base = 16.0 + (idx % 3) * 9.0
-        cycles = 130 + idx * 45
         snapshots = [
-            (soh_base + 0.4, 84.0, temp_base - 1.5, 22.0, cycles, 44.0 + idx * 2, 2200.0, 125.0, 95.0, vib_base, wear_base, 33.5),
-            (soh_base + 0.2, 79.0, temp_base - 0.5, 23.0, cycles + 1, 46.0 + idx * 2, 2400.0, 135.0, 94.5, vib_base + 0.1, wear_base + 0.3, 33.2),
-            (soh_base, 74.0, temp_base, 24.0, cycles + 2, 48.0 + idx * 2, 2500.0, 145.0, 94.0, vib_base + 0.2, wear_base + 0.6, 33.0),
+            (min(100.0, soh_base + 0.4), 84.0, temp_base - 1.5, 22.0, cycles - 2, 44.0 + idx * 2, 2200.0, 125.0, 95.0, vib_base, wear_base, 33.5),
+            (min(100.0, soh_base + 0.2), 79.0, temp_base - 0.5, 23.0, cycles - 1, 46.0 + idx * 2, 2400.0, 135.0, 94.5, vib_base + 0.1, wear_base + 0.3, 33.2),
+            (soh_base, 74.0, temp_base, 24.0, cycles, 48.0 + idx * 2, 2500.0, 145.0, 94.0, vib_base + 0.2, wear_base + 0.6, 33.0),
         ]
 
     inputs: list[TelemetryInput] = []
@@ -99,14 +115,17 @@ class TelemetrySimulator:
         self._vehicle_states[code] = self._state_from_telemetry(telemetry)
 
     def reset_vehicle_state(self, asset_code: str, odometer_km: float | None = None):
-        """Reset per-vehicle simulator state to nominal post-repair baseline."""
+        """Reset per-vehicle simulator state to nominal odometer-coupled post-repair baseline."""
         if odometer_km is not None and odometer_km > 0:
             self._odometers[asset_code] = float(odometer_km)
+        odo = self._odometers.get(asset_code, 35000.0)
+        cycles = _cycles_for_odometer(odo, 6.0)
+        soh = _soh_for_cycles(cycles, soh_offset=2.0)
         self._vehicle_states[asset_code] = {
-            "battery_soh_pct": 92.5,
+            "battery_soh_pct": soh,
             "battery_soc_pct": 82.0,
             "ambient_temp_c": 22.0,
-            "charge_cycles": 180,
+            "charge_cycles": cycles,
             "brake_pad_wear_pct": 15.0,
             "base_vibration_mms": 1.2,
             "tire_pressure_psi": 35.0,
@@ -151,11 +170,13 @@ class TelemetrySimulator:
         load_factor = random.uniform(0.30, 0.85)
 
         if force_warning:
-            # Guarantee multi-subsystem degradation across battery, thermal, and mechanical channels
-            soh = random.uniform(58.0, 68.0)
+            # Guarantee multi-subsystem degradation coupled cleanly to odometer & cycle curve
+            max_cycles = _cycles_for_odometer(odometer, 9.0)
+            min_cycles = _cycles_for_odometer(odometer, 7.5)
+            state["charge_cycles"] = min(max_cycles, max(state["charge_cycles"], min_cycles))
+            soh = _soh_for_cycles(state["charge_cycles"], soh_offset=random.uniform(-15.0, -9.0))
             state["battery_soh_pct"] = soh
             state["brake_pad_wear_pct"] = random.uniform(78.0, 92.0)
-            state["charge_cycles"] = max(state["charge_cycles"], random.randint(680, 900))
             cell_temp = random.uniform(62.0, 76.0)
             motor_temp = random.uniform(78.0, 94.0)
             rpm = random.uniform(4400.0, 5800.0)

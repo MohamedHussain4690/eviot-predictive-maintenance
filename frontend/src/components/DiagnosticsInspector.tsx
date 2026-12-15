@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Asset, TelemetryLog, PredictionResponse, ShapDriver, TelemetryInput } from '../types/telemetry';
 import { getAssetTelemetry, predictTelemetry } from '../lib/api';
 import { getRiskTier, getRulColorClass, formatFailureMode, getFailureModeDarkTextClass, formatRulHours, RUL_MAE_HOURS } from '../lib/risk';
@@ -23,17 +23,22 @@ export const DiagnosticsInspector: React.FC<DiagnosticsInspectorProps> = ({ sele
   const [latestPrediction, setLatestPrediction] = useState<PredictionResponse | null>(null);
   const [inferenceError, setInferenceError] = useState<string | null>(null);
 
+  const latestAssetRef = useRef<Asset | null>(selectedAsset);
+  latestAssetRef.current = selectedAsset;
+  const selectedAssetId = selectedAsset?.id;
+
   // Reset sandbox sliders & previous manual simulation only when switching to a different asset
   useEffect(() => {
-    if (selectedAsset) {
+    const asset = latestAssetRef.current;
+    if (selectedAssetId && asset) {
       setCellTemp(38.0);
-      setBatterySoh(92.0 - (selectedAsset.current_risk_score * 20));
-      setVibration(2.0 + (selectedAsset.current_risk_score * 4));
+      setBatterySoh(92.0 - (asset.current_risk_score * 20));
+      setVibration(2.0 + (asset.current_risk_score * 4));
       setMotorTorque(180.0);
       setLatestPrediction(null);
       setInferenceError(null);
     }
-  }, [selectedAsset?.id]);
+  }, [selectedAssetId]);
 
   // Refresh latest telemetry & SHAP drivers whenever selectedAsset updates (e.g. during auto-stream)
   useEffect(() => {

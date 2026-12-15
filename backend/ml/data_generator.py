@@ -1,7 +1,7 @@
 """
 EVIoT-PredictiveMaint (2026) unified longitudinal EV trajectory generator & 3-way splitter.
 All model artifacts train on one unified physical operating envelope (lifetime odometer_km 5k-145k km,
-charge cycles 25-1,350, ambient -10°C..42°C, ISO vibration 0.4-9.8 mm/s), eliminating Kaggle CSV
+charge cycles 40-1,290, ambient -10°C..42°C, ISO vibration 0.4-9.8 mm/s), eliminating Kaggle CSV
 vs. live-serving skew and computing hazard anchors strictly on training groups before 3-way holdout evaluation.
 """
 from pathlib import Path

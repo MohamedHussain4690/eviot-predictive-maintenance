@@ -66,6 +66,85 @@ async def health_check():
     }
 
 
+_TRAINING_DRIFT_BASELINES: dict[str, dict[str, float]] = {
+    "battery_soh_pct": {"mean": 85.08, "std": 8.81, "min": 54.17, "max": 100.0},
+    "cell_temp_c": {"mean": 48.10, "std": 13.29, "min": 18.0, "max": 84.0},
+    "motor_temp_c": {"mean": 63.93, "std": 16.31, "min": 30.0, "max": 108.0},
+    "vibration_rms_mms": {"mean": 2.66, "std": 2.49, "min": 0.4, "max": 9.8},
+    "motor_torque_nm": {"mean": 215.76, "std": 57.94, "min": 57.55, "max": 360.0},
+    "odometer_km": {"mean": 70006.73, "std": 38314.76, "min": 5468.03, "max": 144511.07},
+}
+
+
+@router.get("/monitoring/drift")
+async def get_telemetry_drift(
+    limit: int = Query(default=200, ge=1, le=2000),
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Compare recent logged telemetry channels against the unified training envelope."""
+    log_res = await db.execute(
+        select(TelemetryLog).order_by(desc(TelemetryLog.recorded_at)).limit(limit)
+    )
+    logs = log_res.scalars().all()
+    asset_res = await db.execute(select(Asset.odometer_km))
+    odometers = [float(o) for o in asset_res.scalars().all() if o is not None]
+
+    channels: dict[str, list[float]] = {
+        "battery_soh_pct": [float(x.battery_soh_pct) for x in logs],
+        "cell_temp_c": [float(x.cell_temp_c) for x in logs],
+        "motor_temp_c": [float(x.motor_temp_c) for x in logs],
+        "vibration_rms_mms": [float(x.vibration_rms_mms) for x in logs],
+        "motor_torque_nm": [float(x.motor_torque_nm) for x in logs],
+        "odometer_km": odometers,
+    }
+
+    feature_reports: dict[str, dict] = {}
+    max_abs_z = 0.0
+    total_oor = 0
+    total_points = 0
+    for name, values in channels.items():
+        ref = _TRAINING_DRIFT_BASELINES[name]
+        if not values:
+            feature_reports[name] = {
+                "sample_count": 0,
+                "live_mean": None,
+                "train_mean": ref["mean"],
+                "z_shift": 0.0,
+                "out_of_envelope_rate": 0.0,
+            }
+            continue
+        arr = np.asarray(values, dtype=float)
+        live_mean = float(arr.mean())
+        z_shift = (live_mean - ref["mean"]) / max(ref["std"], 1e-6)
+        oor_count = int(((arr < ref["min"]) | (arr > ref["max"])).sum())
+        max_abs_z = max(max_abs_z, abs(z_shift))
+        total_oor += oor_count
+        total_points += len(values)
+        feature_reports[name] = {
+            "sample_count": len(values),
+            "live_mean": round(live_mean, 2),
+            "train_mean": ref["mean"],
+            "z_shift": round(z_shift, 3),
+            "out_of_envelope_rate": round(oor_count / len(values), 4),
+        }
+
+    overall_oor_rate = round(total_oor / max(1, total_points), 4)
+    drift_status = (
+        "drifted"
+        if overall_oor_rate > 0.05 or max_abs_z > 2.0
+        else "nominal"
+    )
+    return {
+        "status": drift_status,
+        "evaluated_logs": len(logs),
+        "evaluated_assets": len(odometers),
+        "max_abs_z_shift": round(max_abs_z, 3),
+        "out_of_envelope_rate": overall_oor_rate,
+        "features": feature_reports,
+    }
+
+
 @router.post("/auth/login", response_model=AuthTokenResponse)
 async def login(credentials: LoginRequest, request: Request, db: AsyncSession = Depends(get_db)):
     """Authenticate a fleet user with sliding-window brute-force rate limiting."""

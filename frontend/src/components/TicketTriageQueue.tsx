@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { MaintenanceTicket, UserAccount } from '../types/telemetry';
 import { getTickets, getUsers, updateTicket } from '../lib/api';
 import { formatShapSummaryChips, getFailureModeBadgeStyle } from '../lib/risk';
@@ -24,7 +24,7 @@ export const TicketTriageQueue: React.FC<TicketTriageQueueProps> = ({
   const [actionError, setActionError] = useState<string | null>(null);
   const [playbookOverrides, setPlaybookOverrides] = useState<Record<string, boolean>>({});
 
-  const loadTickets = async () => {
+  const loadTickets = useCallback(async () => {
     try {
       const filter = statusFilter === 'all' ? undefined : statusFilter;
       const data = await getTickets(filter);
@@ -37,7 +37,7 @@ export const TicketTriageQueue: React.FC<TicketTriageQueueProps> = ({
     } finally {
       setLoading(false);
     }
-  };
+  }, [statusFilter]);
 
   useEffect(() => {
     getUsers().then(setUsers).catch((err) => console.error('Failed to load users:', err));
@@ -45,7 +45,7 @@ export const TicketTriageQueue: React.FC<TicketTriageQueueProps> = ({
 
   useEffect(() => {
     loadTickets();
-  }, [statusFilter, refreshTrigger]);
+  }, [loadTickets, refreshTrigger]);
 
   const handleAssignTech = async (ticketId: string, userIdOrEmail: string) => {
     if (role !== 'supervisor') return;

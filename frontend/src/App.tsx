@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { Asset, AuthUser, HealthStatus } from './types/telemetry';
 import {
   getAssets,
@@ -40,16 +40,16 @@ export function App() {
   const role: 'supervisor' | 'technician' =
     authUser?.role === 'technician' ? 'technician' : 'supervisor';
 
-  const handleSessionExpired = (message = 'Session expired. Please sign in again.') => {
+  const handleSessionExpired = useCallback((message = 'Session expired. Please sign in again.') => {
     logout();
     setAutoStream(false);
     setAuthUser(null);
     setAssets([]);
     setSelectedAsset(null);
     setAuthError(message);
-  };
+  }, []);
 
-  const loadData = async (preferredAssetCode?: string) => {
+  const loadData = useCallback(async (preferredAssetCode?: string) => {
     setLoading(true);
     try {
       const [assetsData, healthData] = await Promise.all([getAssets(), getHealth()]);
@@ -77,7 +77,7 @@ export function App() {
     } finally {
       setLoading(false);
     }
-  };
+  }, [handleSessionExpired]);
 
   useEffect(() => {
     let active = true;
@@ -105,7 +105,7 @@ export function App() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [loadData]);
 
   const handlePasswordLogin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -190,7 +190,7 @@ export function App() {
     return () => {
       if (interval) clearInterval(interval);
     };
-  }, [autoStream]);
+  }, [autoStream, handleSessionExpired, loadData]);
 
   const handleStreamTick = async (forceWarning = false) => {
     if (tickInFlightRef.current) return;
