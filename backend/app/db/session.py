@@ -168,11 +168,16 @@ async def init_db():
                         shap_drivers=[d.model_dump() for d in pred.top_shap_drivers],
                         recorded_at=ts,
                     ))
-                    if step_idx == 2 and pred.failure_probability >= 0.70:
+                    if step_idx == 2 and pred.failure_probability >= 0.40:
+                        ticket_mode = (
+                            pred.predicted_failure_mode
+                            if pred.predicted_failure_mode not in ("Healthy", "Nominal — No Fault", "")
+                            else "Battery"
+                        )
                         session.add(MaintenanceTicket(
                             asset_id=asset.id,
-                            severity="P1" if pred.failure_probability >= 0.85 else "P2",
-                            predicted_failure_mode=pred.predicted_failure_mode,
+                            severity="P1" if pred.failure_probability >= 0.70 else "P2",
+                            predicted_failure_mode=ticket_mode,
                             shap_summary="; ".join(
                                 f"{d.feature}={d.value} ({d.direction})" for d in pred.top_shap_drivers
                             ),

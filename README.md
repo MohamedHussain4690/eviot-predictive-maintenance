@@ -13,7 +13,7 @@ Commercial electric delivery vans (`EV-FLT-101`–`EV-FLT-108`) face high operat
 - **Predicts 48-Hour Failure Risk:** Scores incoming 13-channel vehicle telemetry and flags `WARNING` (`>= 40%`) and `CRITICAL` (`>= 70%`) assets before breakdown.
 - **Forecasts Remaining Useful Life (RUL):** Estimates remaining operating hours with dedicated gradient-boosted regression.
 - **Explains *Why* with SHAP:** Surfaces the top bidirectional risk-increasing and stabilizing physical drivers so technicians know which subsystem (`Battery`, `Thermal`, or `Drivetrain`) to service immediately.
-- **Automates Work-Order Triage:** Automatically opens deduplicated `P1` (`>= 85%`) and `P2` (`70%–84%`) maintenance tickets with role-separated supervisor dispatch and technician resolution workflows.
+- **Automates Work-Order Triage:** Automatically opens deduplicated `P1` (`>= 70%`) and `P2` (`40%–69%`) maintenance tickets (auto-closing them on recovery `< 40%`) with role-separated supervisor dispatch and technician resolution workflows.
 
 ---
 
@@ -92,9 +92,9 @@ All metrics below are directly recorded in [`backend/ml/artifacts/model_metrics.
 
 | Threshold | Operational Role | Precision | Recall | F1 | False Negative Rate | Confusion Matrix (`TN / FP / FN / TP`) |
 | :---: | :--- | :---: | :---: | :---: | :---: | :--- |
-| **`0.40`** | `WARNING` Early-Warning Trigger | `0.8727` | **`0.8638`** | **`0.8682`** | **`0.1362`** | `4686 / 147 / 159 / 1008` |
+| **`0.40`** | `WARNING` & `P2` Ticket Trigger | `0.8727` | **`0.8638`** | **`0.8682`** | **`0.1362`** | `4686 / 147 / 159 / 1008` |
 | **`0.50`** | Balanced Classification | `0.8944` | `0.8278` | `0.8598` | `0.1722` | `4719 / 114 / 201 / 966` |
-| **`0.70`** | `CRITICAL` & Auto-Ticket Trigger | **`0.9308`** | `0.7609` | `0.8373` | `0.2391` | `4767 / 66 / 279 / 888` |
+| **`0.70`** | `CRITICAL` & `P1` Ticket Trigger | **`0.9308`** | `0.7609` | `0.8373` | `0.2391` | `4767 / 66 / 279 / 888` |
 
 ### Operating-Condition Slice Audit
 

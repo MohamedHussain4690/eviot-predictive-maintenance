@@ -328,8 +328,8 @@ async def predict_telemetry(
         db=db,
         asset_id=asset.id,
         prediction=prediction,
-        create_threshold=0.70,
-        p1_threshold=0.85,
+        create_threshold=0.40,
+        p1_threshold=0.70,
     )
 
     prediction.auto_ticket_created = auto_ticket_created
@@ -342,8 +342,8 @@ async def _reconcile_asset_tickets(
     db: AsyncSession,
     asset_id: str,
     prediction: PredictionResponse,
-    create_threshold: float = 0.70,
-    p1_threshold: float = 0.85,
+    create_threshold: float = 0.40,
+    p1_threshold: float = 0.70,
 ) -> tuple[MaintenanceTicket | None, bool]:
     """Create, upgrade, or auto-close active tickets in response to freshly scored telemetry."""
     active_res = await db.execute(

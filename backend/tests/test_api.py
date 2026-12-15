@@ -481,7 +481,32 @@ def test_tickets_lifecycle():
     client = TestClient(app)
     sup_headers = _auth_headers(client, "supervisor")
 
-    # Trigger an auto-created ticket
+    # Trigger a P2 WARNING ticket first (0.40-0.69), then verify escalation upgrades it to P1 (>= 0.70)
+    warning_payload = {
+        "asset_code": "EV-FLT-101",
+        "battery_soh_pct": 86.4,
+        "battery_soc_pct": 25.0,
+        "cell_temp_c": 47.0,
+        "ambient_temp_c": 20.0,
+        "charge_cycles": 420,
+        "motor_temp_c": 74.0,
+        "motor_rpm": 4450.0,
+        "motor_torque_nm": 308.0,
+        "inverter_efficiency_pct": 91.5,
+        "vibration_rms_mms": 8.2,
+        "brake_pad_wear_pct": 80.0,
+        "tire_pressure_psi": 33.0,
+        "odometer_km": 50000.0,
+    }
+    warn_res = client.post("/api/v1/predict", headers=sup_headers, json=warning_payload)
+    assert warn_res.status_code == 200
+    assert warn_res.json()["risk_tier"] == "WARNING"
+    assert warn_res.json()["auto_ticket_created"] is True
+    warn_tickets = client.get("/api/v1/tickets", headers=sup_headers).json()
+    assert len(warn_tickets) == 1
+    assert warn_tickets[0]["severity"] == "P2"
+
+    # Escalate to CRITICAL and verify deduplication upgrades P2 -> P1
     payload = {
         "asset_code": "EV-FLT-101",
         "battery_soh_pct": 62.0,
@@ -500,12 +525,13 @@ def test_tickets_lifecycle():
     }
     pred_res = client.post("/api/v1/predict", headers=sup_headers, json=payload)
     assert pred_res.status_code == 200
-    assert pred_res.json()["auto_ticket_created"] is True
+    assert pred_res.json()["auto_ticket_created"] is False
 
     res = client.get("/api/v1/tickets", headers=sup_headers)
     assert res.status_code == 200
     tickets = res.json()
     assert len(tickets) == 1
+    assert tickets[0]["severity"] == "P1"
     assert tickets[0]["predicted_failure_mode"] != "Healthy"
     assert tickets[0]["remediation_plan"] is not None
     assert len(tickets[0]["remediation_plan"]["required_parts"]) >= 2
