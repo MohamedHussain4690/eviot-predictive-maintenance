@@ -1,6 +1,6 @@
 # EVIoT Fleet Predictive Maintenance Portal
 
-An end-to-end **commercial electric vehicle (EV) fleet predictive maintenance platform** combining real-time telemetry ingestion, **XGBoost + LightGBM** failure forecasting, **SHAP `TreeExplainer`** root-cause attribution, automated **P1/P2 maintenance work-order triage**, and a dual-polarity industrial **React 18 + TypeScript** operations console.
+An end-to-end **commercial electric vehicle (EV) fleet predictive maintenance platform** combining real-time telemetry ingestion, **XGBoost + LightGBM** failure forecasting, **SHAP `TreeExplainer`** root-cause attribution, automated **P1/P2 maintenance work-order triage**, and a dual-polarity industrial **React 18 + TypeScript** operations console (designed primarily for `1280px+` desktop workstations with responsive wrapping on smaller screens).
 
 ---
 
@@ -185,15 +185,16 @@ Configure variables from [`.env.example`](.env.example):
    ```bash
    uvicorn app.main:app --host 0.0.0.0 --port $PORT
    ```
-4. Attach a **Persistent Disk** mounted at `/var/data` (or point to managed Postgres) and configure **all** required production environment variables:
+4. Set **Health Check Path** to `/api/v1/health` with a **60s timeout/grace period** (importing `xgboost`, `lightgbm`, `shap`, and initializing artifacts + drift baselines takes ~20–25s on cold start).
+5. Attach a **Persistent Disk** mounted at `/var/data` (available on paid Render instances; free instances use ephemeral local storage that cleanly re-seeds the 8 demo assets on cold boot) and configure **all** required production environment variables:
    - `APP_ENV=production` *(disables `/docs`, `/redoc`, demo auth, and refuses wildcard CORS)*
    - `SECRET_KEY=<STRONG_RANDOM_32+_CHAR_SECRET>` *(mandatory when `APP_ENV != development`)*
    - `ENABLE_DEMO_AUTH=false`
    - `BOOTSTRAP_SUPERVISOR_EMAIL=ops@fleet.example.com`
    - `BOOTSTRAP_SUPERVISOR_PASSWORD=<STRONG_PASSWORD>`
-   - `DATABASE_URL=sqlite+aiosqlite:////var/data/predictive_maint.db`
+   - `DATABASE_URL=sqlite+aiosqlite:////var/data/predictive_maint.db` *(when Persistent Disk is mounted at `/var/data`; omit to use ephemeral `./predictive_maint.db`)*
    - `CORS_ORIGINS=https://<your-vercel-domain>.vercel.app` *(exact origin required; `*` is rejected in production)*
-5. Pre-trained `.joblib` artifacts and `drift_baselines.json` in `backend/ml/artifacts/` are tracked in Git so inference, drift monitoring, and SHAP initialize cleanly without full CSV recomputation.
+6. Pre-trained `.joblib` artifacts and `drift_baselines.json` in `backend/ml/artifacts/` are tracked in Git so inference, drift monitoring, and SHAP initialize cleanly without full CSV recomputation.
 
 ### Deploy Frontend on Vercel
 

@@ -44,7 +44,7 @@ export const CommandHeader: React.FC<CommandHeaderProps> = ({
   return (
     <header className="bg-[#111214] text-[#F5F5F2] border-b border-[#27272A] px-3 2xl:px-6 py-2.5 flex flex-wrap xl:flex-nowrap items-center justify-between gap-1.5 2xl:gap-2">
       {/* Brand, Online Indicator & Model Metric */}
-      <div className="flex items-center gap-2 shrink-0">
+      <div className="flex items-center gap-2 min-w-0">
         <div className="flex items-center gap-1.5 whitespace-nowrap shrink-0">
           <span className="w-2 h-2 bg-[#059669] rounded-full shrink-0"></span>
           <h1 className="text-xs 2xl:text-sm font-bold tracking-tight font-display text-white whitespace-nowrap">
@@ -104,7 +104,7 @@ export const CommandHeader: React.FC<CommandHeaderProps> = ({
       </div>
 
       {/* Role Toggle & Actions */}
-      <div className="flex items-center gap-1.5 shrink-0 flex-wrap sm:flex-nowrap">
+      <div className="flex flex-wrap md:flex-nowrap items-center gap-1.5 min-w-0 max-w-full">
         {/* Role Switcher (Demo Auth) or Static Role Indicator */}
         {demoAuthEnabled ? (
           <div className="bg-[#18191D] border border-white/10 p-0.5 rounded-lg flex items-center text-[10px] 2xl:text-[11px] font-mono shrink-0">
