@@ -630,3 +630,33 @@ def test_tickets_lifecycle():
     hist_after = client.get("/api/v1/assets/EV-FLT-101/telemetry?limit=5", headers=sup_headers).json()
     assert len(hist_after) >= 2
     assert hist_after[0]["failure_prob"] < 0.40
+
+
+def test_telemetry_log_retention_pruning(monkeypatch):
+    predictor.load_artifacts()
+    monkeypatch.setattr(settings, "max_telemetry_logs_per_asset", 3)
+    client = TestClient(app)
+    headers = _auth_headers(client, "supervisor")
+
+    for step in range(5):
+        payload = {
+            "asset_code": "EV-FLT-101",
+            "battery_soh_pct": 94.0,
+            "battery_soc_pct": 80.0,
+            "cell_temp_c": 29.0,
+            "ambient_temp_c": 22.0,
+            "charge_cycles": 150 + step,
+            "motor_temp_c": 46.0,
+            "motor_rpm": 2400.0,
+            "motor_torque_nm": 140.0,
+            "inverter_efficiency_pct": 95.0,
+            "vibration_rms_mms": 1.3,
+            "brake_pad_wear_pct": 18.0,
+            "tire_pressure_psi": 34.0,
+            "odometer_km": 45010.0 + step * 5.0,
+        }
+        res = client.post("/api/v1/predict", headers=headers, json=payload)
+        assert res.status_code == 200
+
+    logs = client.get("/api/v1/assets/EV-FLT-101/telemetry?limit=20", headers=headers).json()
+    assert len(logs) == 3

@@ -16,7 +16,7 @@ from sqlalchemy import desc, text
 
 from app.auth import create_access_token, get_current_user, verify_password
 from app.config import settings
-from app.db.session import get_db
+from app.db.session import get_db, prune_telemetry_logs
 from app.db.models import Asset, TelemetryLog, MaintenanceTicket, User
 from app.schemas.telemetry import (
     TelemetryInput,
@@ -331,6 +331,8 @@ async def predict_telemetry(
         shap_drivers=drivers_dict
     )
     db.add(telemetry_log)
+    await db.flush()
+    await prune_telemetry_logs(db, asset_id=asset.id)
     simulator.sync_vehicle_from_telemetry(telemetry)
 
     _, auto_ticket_created = await _reconcile_asset_tickets(
@@ -892,6 +894,8 @@ async def promote_batch_vehicle(
         shap_drivers=drivers_json,
     )
     db.add(telemetry_log)
+    await db.flush()
+    await prune_telemetry_logs(db, asset_id=asset.id)
     simulator.sync_vehicle_from_telemetry(telemetry_input)
 
     # Step 3: Reconcile P1/P2 MaintenanceTicket state (auto-close if healthy, upgrade/create if >= 0.40)

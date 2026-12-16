@@ -71,6 +71,8 @@ class Settings(BaseModel):
     bootstrap_supervisor_email: str = os.getenv("BOOTSTRAP_SUPERVISOR_EMAIL", "").strip()
     bootstrap_supervisor_password: str = os.getenv("BOOTSTRAP_SUPERVISOR_PASSWORD", "").strip()
     max_batch_csv_rows: int = int(os.getenv("MAX_BATCH_CSV_ROWS", "25000"))
+    telemetry_retention_days: int = max(1, int(os.getenv("TELEMETRY_RETENTION_DAYS", "30")))
+    max_telemetry_logs_per_asset: int = max(1, int(os.getenv("MAX_TELEMETRY_LOGS_PER_ASSET", "500")))
 
     @property
     def is_production(self) -> bool:

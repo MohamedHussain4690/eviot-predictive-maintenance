@@ -87,4 +87,23 @@ describe('BatchUploadDrawer', () => {
     expect(screen.getByRole('button', { name: /Add to Fleet & Dispatch Ticket/i })).toBeInTheDocument();
     expect(screen.getAllByText('(est.)').length).toBeGreaterThanOrEqual(2);
   });
+
+  it('rejects non-CSV files and files larger than 50MB client-side without uploading', () => {
+    const { container } = render(
+      <BatchUploadDrawer isOpen={true} onClose={vi.fn()} onVehiclePromoted={vi.fn()} />
+    );
+    const input = container.querySelector('input[type="file"]') as HTMLInputElement;
+    expect(input).not.toBeNull();
+
+    const badFile = new File(['hello'], 'telemetry.json', { type: 'application/json' });
+    fireEvent.change(input, { target: { files: [badFile] } });
+    expect(screen.getByText('Please select a .csv file only.')).toBeInTheDocument();
+    expect(api.predictBatchCsv).not.toHaveBeenCalled();
+
+    const hugeCsv = new File(['a'], 'huge_fleet.csv', { type: 'text/csv' });
+    Object.defineProperty(hugeCsv, 'size', { value: 51 * 1024 * 1024 });
+    fireEvent.change(input, { target: { files: [hugeCsv] } });
+    expect(screen.getByText('CSV file exceeds the maximum 50MB upload limit.')).toBeInTheDocument();
+    expect(api.predictBatchCsv).not.toHaveBeenCalled();
+  });
 });

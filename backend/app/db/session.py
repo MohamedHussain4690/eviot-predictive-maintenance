@@ -10,7 +10,7 @@ import os
 from pathlib import Path
 import tempfile
 import time
-from sqlalchemy import inspect, text, event
+from sqlalchemy import inspect, text, event, delete, desc
 from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker, AsyncSession
 from sqlalchemy.future import select
 
@@ -341,3 +341,41 @@ async def _init_db_locked():
                             tokens.append(feat)
                 ticket.predicted_failure_mode = infer_failure_mode_from_features(tokens)
             await session.commit()
+
+        await prune_telemetry_logs(session)
+
+
+async def prune_telemetry_logs(
+    session: AsyncSession,
+    asset_id: str | None = None,
+    retention_days: int | None = None,
+    max_per_asset: int | None = None,
+) -> int:
+    """Enforce bounded telemetry_logs storage by age and per-asset rolling cap."""
+    days = retention_days if retention_days is not None else settings.telemetry_retention_days
+    cap = max_per_asset if max_per_asset is not None else settings.max_telemetry_logs_per_asset
+    cutoff = datetime.now(timezone.utc) - timedelta(days=days)
+
+    age_stmt = delete(TelemetryLog).where(TelemetryLog.recorded_at < cutoff)
+    if asset_id is not None:
+        age_stmt = age_stmt.where(TelemetryLog.asset_id == asset_id)
+    age_res = await session.execute(age_stmt)
+    deleted = int(age_res.rowcount or 0)
+
+    if asset_id is not None:
+        overflow_res = await session.execute(
+            select(TelemetryLog.id)
+            .where(TelemetryLog.asset_id == asset_id)
+            .order_by(desc(TelemetryLog.recorded_at), desc(TelemetryLog.id))
+            .offset(cap)
+        )
+        overflow_ids = list(overflow_res.scalars().all())
+        if overflow_ids:
+            cap_res = await session.execute(
+                delete(TelemetryLog).where(TelemetryLog.id.in_(overflow_ids))
+            )
+            deleted += int(cap_res.rowcount or 0)
+
+    if deleted > 0 and asset_id is None:
+        await session.commit()
+    return deleted
