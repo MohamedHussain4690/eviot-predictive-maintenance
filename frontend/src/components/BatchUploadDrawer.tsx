@@ -382,19 +382,19 @@ export const BatchUploadDrawer: React.FC<BatchUploadDrawerProps> = ({
         <div className="space-y-2.5">
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
             <div className="bg-[#F5F5F2] border border-neutral-200 p-3.5 rounded-lg text-center">
-              <div className="text-2xl font-bold font-mono text-neutral-900 tabular-nums">{data.total_rows}</div>
+              <div className="text-2xl font-bold font-display tracking-tight text-neutral-900 tabular-nums">{data.total_rows}</div>
               <div className="text-[11px] text-neutral-600 uppercase mt-0.5">TOTAL SCORED</div>
             </div>
             <div className="bg-red-50 border border-red-200 p-3.5 rounded-lg text-center">
-              <div className="text-2xl font-bold font-mono text-[#DC2626] tabular-nums">{data.critical_count}</div>
+              <div className="text-2xl font-bold font-display tracking-tight text-[#DC2626] tabular-nums">{data.critical_count}</div>
               <div className="text-[11px] text-[#DC2626] uppercase mt-0.5">CRITICAL</div>
             </div>
             <div className="bg-amber-50 border border-amber-200 p-3.5 rounded-lg text-center">
-              <div className="text-2xl font-bold font-mono text-[#D97706] tabular-nums">{data.warning_count}</div>
+              <div className="text-2xl font-bold font-display tracking-tight text-[#D97706] tabular-nums">{data.warning_count}</div>
               <div className="text-[11px] text-[#D97706] uppercase mt-0.5">WARNING</div>
             </div>
             <div className="bg-emerald-50 border border-emerald-200 p-3.5 rounded-lg text-center">
-              <div className="text-2xl font-bold font-mono text-[#059669] tabular-nums">{data.healthy_count}</div>
+              <div className="text-2xl font-bold font-display tracking-tight text-[#059669] tabular-nums">{data.healthy_count}</div>
               <div className="text-[11px] text-[#059669] uppercase mt-0.5">HEALTHY</div>
             </div>
           </div>
@@ -601,7 +601,7 @@ export const BatchUploadDrawer: React.FC<BatchUploadDrawerProps> = ({
                   {/* 1. Card Header */}
                   <div className="px-4 py-3.5 bg-[#F9F9F7] border-b border-neutral-200 flex flex-wrap items-center justify-between gap-3">
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-mono font-bold text-sm text-neutral-900 whitespace-nowrap">
+                      <span className="font-display font-bold tracking-tight text-sm text-neutral-900 whitespace-nowrap">
                         {vehicle.asset_code}
                       </span>
                       <span className="text-[10px] font-mono text-neutral-400 whitespace-nowrap">
@@ -711,7 +711,7 @@ export const BatchUploadDrawer: React.FC<BatchUploadDrawerProps> = ({
                         <div className="space-y-2">
                           {drivers.map((driver, idx) => {
                             const isRisky = driver.direction === 'increases_risk';
-                            const barWidth = Math.min(100, Math.max(12, (driver.impact / maxImpact) * 100));
+                            const barWidth = Math.min(100, Math.max(0, (driver.impact / maxImpact) * 100));
                             return (
                               <div
                                 key={`${driver.feature}-${idx}`}
@@ -836,7 +836,7 @@ export const BatchUploadDrawer: React.FC<BatchUploadDrawerProps> = ({
               <FileText className="w-5 h-5 text-emerald-300" />
             </div>
             <div>
-              <h2 id="batch-drawer-title" className="font-bold text-base font-mono tracking-wide">BATCH CSV DIAGNOSTICS</h2>
+              <h2 id="batch-drawer-title" className="font-bold text-base font-display tracking-tight">BATCH CSV DIAGNOSTICS</h2>
               <p className="text-xs text-white/60 font-mono">Upload fleet telemetry CSV (up to 50MB) → Inspect selected vehicles</p>
             </div>
           </div>

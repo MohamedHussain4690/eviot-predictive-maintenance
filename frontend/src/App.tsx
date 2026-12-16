@@ -242,9 +242,9 @@ export function App() {
         <div className="w-full max-w-md bg-[#111214] text-[#F5F5F2] border border-[#27272A] rounded-xl shadow-2xl overflow-hidden">
           <div className="px-6 py-5 border-b border-[#27272A] flex items-center justify-between">
             <div className="flex items-center gap-2.5">
-              <span className="w-2.5 h-2.5 bg-[#059669] rounded-full animate-pulse"></span>
+              <span className="w-2.5 h-2.5 bg-[#059669] rounded-full"></span>
               <div>
-                <h1 className="text-sm font-bold tracking-wide font-mono text-white">
+                <h1 className="text-sm font-bold tracking-tight font-display text-white">
                   EVIoT FLEET TELEMETRY
                 </h1>
                 <p className="text-[11px] font-mono text-white/50">

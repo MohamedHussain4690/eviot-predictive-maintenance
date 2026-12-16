@@ -41,7 +41,7 @@ export const FleetMatrix: React.FC<FleetMatrixProps> = ({ assets, selectedAsset,
       {/* Section Header */}
       <div className="bg-[#F5F5F2] px-5 sm:px-6 py-4 border-b border-[#111214]/10 flex items-center justify-between gap-3">
         <div className="min-w-0">
-          <h2 className="text-sm font-bold tracking-wide uppercase text-[#111214]">Fleet Telemetry Matrix</h2>
+          <h2 className="text-sm font-bold font-display tracking-tight uppercase text-[#111214]">Fleet Telemetry Matrix</h2>
           <p className="text-xs text-[#111214]/60 font-mono mt-0.5">Real-time asset telemetry &amp; equipment health scoring</p>
         </div>
         <span className="text-xs font-mono bg-white px-2.5 py-1 rounded border border-[#111214]/10 text-[#111214]/70 whitespace-nowrap shrink-0">
@@ -54,7 +54,6 @@ export const FleetMatrix: React.FC<FleetMatrixProps> = ({ assets, selectedAsset,
         {assets.map((asset) => {
           const isSelected = selectedAsset?.id === asset.id;
           const tier = getRiskTier(asset.current_risk_score);
-          const riskPercent = (asset.current_risk_score * 100).toFixed(0);
           const rulColorClass = getRulColorClass(tier, asset.estimated_rul_hours, 'light');
 
           return (
@@ -82,7 +81,7 @@ export const FleetMatrix: React.FC<FleetMatrixProps> = ({ assets, selectedAsset,
                     {isSelected && (
                       <span className="w-2 h-2 rounded-full bg-zinc-900 shrink-0" aria-hidden="true"></span>
                     )}
-                    <span className="font-mono font-semibold text-sm text-zinc-900 whitespace-nowrap">
+                    <span className="font-display font-bold tracking-tight text-sm text-zinc-900 whitespace-nowrap">
                       {asset.asset_code}
                     </span>
                   </div>
@@ -91,19 +90,15 @@ export const FleetMatrix: React.FC<FleetMatrixProps> = ({ assets, selectedAsset,
                 {getRiskBadge(asset.current_risk_score)}
               </div>
 
-              {/* Row 2: Failure Risk Index */}
+              {/* Row 2: Risk Progress Bar */}
               <div className="my-3">
-                <div className="flex items-center justify-between text-[11px] font-mono mb-1.5">
-                  <span className="text-zinc-500 tracking-wide">FAILURE RISK INDEX</span>
-                  <span className="font-semibold text-zinc-900">{riskPercent}%</span>
-                </div>
                 <div className="w-full bg-neutral-200 h-2 rounded-full overflow-hidden">
                   <div
                     className={`h-full rounded-full transition-all duration-500 ${
                       tier === 'CRITICAL' ? 'bg-[#DC2626]' :
                       tier === 'WARNING' ? 'bg-[#D97706]' : 'bg-[#059669]'
                     }`}
-                    style={{ width: `${Math.max(5, asset.current_risk_score * 100)}%` }}
+                    style={{ width: `${Math.min(100, Math.max(0, asset.current_risk_score * 100))}%` }}
                   ></div>
                 </div>
               </div>

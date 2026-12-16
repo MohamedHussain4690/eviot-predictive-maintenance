@@ -139,7 +139,7 @@ export const TicketTriageQueue: React.FC<TicketTriageQueueProps> = ({
       {/* Header & Filter Tabs */}
       <div className="bg-[#F5F5F2] px-5 sm:px-6 py-4 border-b border-[#111214]/10 flex flex-col 2xl:flex-row 2xl:items-center justify-between gap-3">
         <div className="min-w-0">
-          <h3 className="text-xs sm:text-sm font-bold tracking-wide uppercase text-[#111214] flex items-center gap-2 whitespace-nowrap">
+          <h3 className="text-xs sm:text-sm font-bold font-display tracking-tight uppercase text-[#111214] flex items-center gap-2 whitespace-nowrap">
             <Wrench className="w-4 h-4 text-[#DC2626] shrink-0" />
             <span>MAINTENANCE WORK ORDERS • RBAC TRIAGE QUEUE</span>
           </h3>
@@ -198,7 +198,7 @@ export const TicketTriageQueue: React.FC<TicketTriageQueueProps> = ({
                     {/* Left Cluster */}
                     <div className="flex flex-wrap items-center gap-2.5">
                       {getSeverityBadge(ticket.severity)}
-                      <span className="font-mono font-bold text-sm text-zinc-900 whitespace-nowrap">
+                      <span className="font-display font-bold tracking-tight text-sm text-zinc-900 whitespace-nowrap">
                         {ticket.asset_code || 'EV-FLT-???'}
                       </span>
                       <span

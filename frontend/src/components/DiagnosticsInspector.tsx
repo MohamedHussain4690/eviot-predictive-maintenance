@@ -127,7 +127,7 @@ export const DiagnosticsInspector: React.FC<DiagnosticsInspectorProps> = ({ sele
         <div>
           <div className="flex items-center gap-2">
             <span className={`w-2 h-2 rounded-full ${riskTier === 'CRITICAL' ? 'bg-[#DC2626]' : riskTier === 'WARNING' ? 'bg-[#D97706]' : 'bg-emerald-400'}`}></span>
-            <h2 className="text-sm font-bold font-mono text-white tracking-wider">{selectedAsset.asset_code} • DIAGNOSTICS</h2>
+            <h2 className="text-sm font-bold font-display text-white tracking-tight">{selectedAsset.asset_code} • DIAGNOSTICS</h2>
           </div>
           <p className="text-xs text-white/50 font-mono mt-0.5">{selectedAsset.model_type}</p>
         </div>
@@ -193,7 +193,7 @@ export const DiagnosticsInspector: React.FC<DiagnosticsInspectorProps> = ({ sele
                 ) : (
                   activeShapDrivers.map((driver, idx) => {
                     const isRisky = driver.direction === 'increases_risk';
-                    const barWidth = Math.min(100, Math.max(12, (driver.impact / maxImpact) * 100));
+                    const barWidth = Math.min(100, Math.max(0, (driver.impact / maxImpact) * 100));
                     return (
                       <div key={idx} className="bg-[#18191D] border border-white/10 p-3 rounded-lg space-y-2">
                         <div className="flex items-center justify-between text-xs">

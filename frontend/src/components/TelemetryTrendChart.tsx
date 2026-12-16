@@ -65,7 +65,7 @@ export const TelemetryTrendChart: React.FC<TelemetryTrendChartProps> = ({
       {/* Header & Metric Toggle */}
       <div className="bg-[#F5F5F2] px-5 sm:px-6 py-4 border-b border-[#111214]/10 flex flex-col 2xl:flex-row items-start 2xl:items-center justify-between gap-3">
         <div className="min-w-0">
-          <h3 className="text-sm font-bold tracking-wide uppercase text-[#111214] flex items-center gap-2 whitespace-nowrap">
+          <h3 className="text-sm font-bold font-display tracking-tight uppercase text-[#111214] flex items-center gap-2 whitespace-nowrap">
             <Activity className="w-4 h-4 text-[#D97706] shrink-0" />
             <span>Multi-Sensor Waveform Telemetry • {selectedAsset.asset_code}</span>
           </h3>

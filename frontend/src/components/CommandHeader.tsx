@@ -46,8 +46,8 @@ export const CommandHeader: React.FC<CommandHeaderProps> = ({
       {/* Brand, Online Indicator & Model Metric */}
       <div className="flex items-center gap-2 shrink-0">
         <div className="flex items-center gap-1.5 whitespace-nowrap shrink-0">
-          <span className="w-2 h-2 bg-[#059669] rounded-full animate-pulse shrink-0"></span>
-          <h1 className="text-xs 2xl:text-sm font-bold tracking-wide font-mono text-white whitespace-nowrap">
+          <span className="w-2 h-2 bg-[#059669] rounded-full shrink-0"></span>
+          <h1 className="text-xs 2xl:text-sm font-bold tracking-tight font-display text-white whitespace-nowrap">
             EVIoT FLEET TELEMETRY
           </h1>
           <span className="hidden sm:inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold bg-emerald-950 text-emerald-400 border border-emerald-500/30 whitespace-nowrap shrink-0">
@@ -84,17 +84,17 @@ export const CommandHeader: React.FC<CommandHeaderProps> = ({
         <div className="px-2 flex items-center gap-1 whitespace-nowrap shrink-0">
           <Activity className="w-3 h-3 text-blue-400 shrink-0" />
           <span className="text-white/60">FLEET:</span>
-          <span className="font-bold text-white">{totalFleet}</span>
+          <span className="font-bold font-display tracking-tight tabular-nums text-white">{totalFleet}</span>
         </div>
         <div className="px-2 flex items-center gap-1 whitespace-nowrap shrink-0">
           <ShieldAlert className="w-3 h-3 text-[#DC2626] shrink-0" />
           <span className="text-white/60">CRITICAL:</span>
-          <span className="font-bold text-[#DC2626]">{criticalCount}</span>
+          <span className="font-bold font-display tracking-tight tabular-nums text-[#DC2626]">{criticalCount}</span>
         </div>
         <div className="px-2 flex items-center gap-1 whitespace-nowrap shrink-0">
           <AlertTriangle className="w-3 h-3 text-[#D97706] shrink-0" />
           <span className="text-white/60">WARNING:</span>
-          <span className="font-bold text-[#D97706]">{warningCount}</span>
+          <span className="font-bold font-display tracking-tight tabular-nums text-[#D97706]">{warningCount}</span>
         </div>
         <div className="px-2 flex items-center gap-1 whitespace-nowrap shrink-0">
           <Zap className="w-3 h-3 text-emerald-400 shrink-0" />
