@@ -207,6 +207,10 @@ def main():
     with open(artifacts_dir / 'model_metrics.json', 'w') as f:
         json.dump(metrics_summary, f, indent=2)
 
+    from ml.data_generator import compute_training_drift_baselines
+    with open(artifacts_dir / 'drift_baselines.json', 'w') as f:
+        json.dump(compute_training_drift_baselines(), f, indent=2)
+
     print(f"\n[OK] All artifacts exported to {artifacts_dir}")
     print(f"[OK] Holdout PR-AUC: {holdout_pr_auc:.4f}")
 

@@ -2,8 +2,15 @@
 Async SQLAlchemy database engine, session manager, and seed helper.
 Gates demo credentials behind ENABLE_DEMO_AUTH and seeds real ML-scored telemetry trajectories.
 """
+import asyncio
+from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
-from sqlalchemy import inspect, text
+import hashlib
+import os
+from pathlib import Path
+import tempfile
+import time
+from sqlalchemy import inspect, text, event
 from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker, AsyncSession
 from sqlalchemy.future import select
 
@@ -18,6 +25,64 @@ DATABASE_URL = settings.database_url
 
 # Create async engine
 engine = create_async_engine(DATABASE_URL, echo=False, future=True)
+
+
+def _sqlite_db_path(url: str) -> Path | None:
+    if not url.startswith("sqlite"):
+        return None
+    raw_path = url.split("///", 1)[-1] if "///" in url else ""
+    if not raw_path or raw_path == ":memory:":
+        return None
+    db_path = Path(raw_path)
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    return db_path
+
+
+_sqlite_db_path(DATABASE_URL)
+
+
+@event.listens_for(engine.sync_engine, "connect")
+def _set_sqlite_pragmas(dbapi_connection, connection_record):
+    if DATABASE_URL.startswith("sqlite"):
+        cursor = dbapi_connection.cursor()
+        cursor.execute("PRAGMA journal_mode=WAL")
+        cursor.execute("PRAGMA busy_timeout=5000")
+        cursor.close()
+
+
+@asynccontextmanager
+async def _interprocess_init_lock(db_url: str, timeout_secs: float = 30.0):
+    """Serialize DDL and initial seeding across concurrent worker processes without OS read conflicts."""
+    if ":memory:" in db_url:
+        yield
+        return
+    key = hashlib.sha256(db_url.encode("utf-8")).hexdigest()[:16]
+    lock_path = Path(tempfile.gettempdir()) / f"eviot_init_{key}.lock"
+    deadline = time.monotonic() + timeout_secs
+    fd = None
+    while fd is None:
+        try:
+            fd = os.open(str(lock_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        except FileExistsError:
+            try:
+                if lock_path.exists() and (time.time() - lock_path.stat().st_mtime) > timeout_secs:
+                    lock_path.unlink(missing_ok=True)
+                    continue
+            except OSError:
+                pass
+            if time.monotonic() >= deadline:
+                raise TimeoutError(f"Timed out waiting for startup init lock {lock_path}")
+            await asyncio.sleep(0.05)
+    try:
+        yield
+    finally:
+        try:
+            os.close(fd)
+        finally:
+            try:
+                lock_path.unlink(missing_ok=True)
+            except OSError:
+                pass
 
 # Async session factory
 AsyncSessionLocal = async_sessionmaker(
@@ -64,13 +129,17 @@ _seed_profile_for_asset = build_seed_snapshots
 
 
 async def _seed_initial_users(session: AsyncSession, app_settings) -> None:
-    """Seed users strictly gated by ENABLE_DEMO_AUTH or optional bootstrap env credentials."""
+    """Seed users strictly gated by ENABLE_DEMO_AUTH outside production or optional bootstrap credentials."""
     from app.auth import hash_password
+
+    demo_allowed = bool(app_settings.enable_demo_auth) and getattr(
+        app_settings, "app_env", "development"
+    ).strip().lower() != "production"
 
     result = await session.execute(select(User))
     existing_users = result.scalars().all()
     if not existing_users:
-        if app_settings.enable_demo_auth:
+        if demo_allowed:
             supervisor = User(
                 email="supervisor@eviot.io",
                 password_hash=hash_password("supervisor123"),
@@ -93,7 +162,7 @@ async def _seed_initial_users(session: AsyncSession, app_settings) -> None:
             session.add(bootstrap_user)
             await session.commit()
             print("[DB Seed] Seeded bootstrap supervisor account.")
-    elif app_settings.enable_demo_auth:
+    elif demo_allowed:
         users_dirty = False
         for u in existing_users:
             if not u.password_hash.startswith("pbkdf2_sha256$"):
@@ -106,12 +175,17 @@ async def _seed_initial_users(session: AsyncSession, app_settings) -> None:
 
 async def init_db():
     """
-    Initialize database tables and seed initial data:
-    - RBAC users (demo users ONLY when ENABLE_DEMO_AUTH=true, else optional bootstrap env account)
-    - 8 initial EV fleet assets (EV-FLT-101 to EV-FLT-108) with ML-scored initial TelemetryLogs
+    Initialize database tables and seed initial data under an inter-process lock so
+    multi-worker deployments (e.g. uvicorn --workers 2+) never race on create_all/seeding.
     """
     if not predictor.is_loaded:
         predictor.load_artifacts()
+
+    async with _interprocess_init_lock(DATABASE_URL):
+        await _init_db_locked()
+
+
+async def _init_db_locked():
 
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)

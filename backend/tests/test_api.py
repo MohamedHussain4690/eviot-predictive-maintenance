@@ -90,9 +90,48 @@ def test_health_endpoint():
     assert response.status_code == 200
     data = response.json()
     assert data["status"] == "healthy"
+    assert data["database"] == "connected"
     assert data["model_loaded"] is True
     assert "demo_auth_enabled" in data
     assert "metrics" in data
+
+
+def test_production_security_guards():
+    import asyncio
+    from types import SimpleNamespace
+    from sqlalchemy.future import select
+    from app.config import _resolve_secret_key, _resolve_demo_auth, _resolve_cors_origins
+
+    # Fail-closed defaults outside development
+    assert _resolve_demo_auth("development", None) is False
+    assert _resolve_demo_auth("production", "true") is False
+
+    with pytest.raises(RuntimeError):
+        _resolve_secret_key("production", "")
+    with pytest.raises(RuntimeError):
+        _resolve_secret_key("staging", "change_me_in_production")
+    with pytest.raises(RuntimeError):
+        _resolve_cors_origins("production", "*")
+    assert _resolve_cors_origins("production", "https://fleet.vercel.app") == "https://fleet.vercel.app"
+
+    # Even if enable_demo_auth=True were forced, app_env=production must never seed demo passwords
+    async def _check_prod_seed():
+        mem_engine = create_async_engine("sqlite+aiosqlite:///:memory:", echo=False, future=True)
+        MemSession = async_sessionmaker(mem_engine, class_=AsyncSession, expire_on_commit=False)
+        async with mem_engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+        async with MemSession() as sess:
+            prod_settings = SimpleNamespace(
+                app_env="production",
+                enable_demo_auth=True,
+                bootstrap_supervisor_email="",
+                bootstrap_supervisor_password="",
+            )
+            await _seed_initial_users(sess, prod_settings)
+            assert (await sess.execute(select(User))).scalars().all() == []
+        await mem_engine.dispose()
+
+    asyncio.run(_check_prod_seed())
 
 
 def test_monitoring_drift_endpoint():
@@ -107,7 +146,7 @@ def test_monitoring_drift_endpoint():
     assert "odometer_km" in body["features"]
 
 
-def test_protected_routes_require_auth():
+def test_protected_routes_require_auth(monkeypatch):
     client = TestClient(app)
     assert client.get("/api/v1/assets").status_code == 401
     assert client.get("/api/v1/assets/EV-FLT-101/telemetry").status_code == 401
@@ -123,6 +162,11 @@ def test_protected_routes_require_auth():
         files={"file": ("empty.csv", b"a,b\n1,2\n", "text/csv")},
     ).status_code == 401
 
+    # Demo auth is disabled by default unless explicitly opted in outside production
+    monkeypatch.setattr(settings, "enable_demo_auth", False)
+    assert client.post("/api/v1/auth/demo-login", json={"role": "technician"}).status_code == 403
+
+    monkeypatch.setattr(settings, "enable_demo_auth", True)
     demo_res = client.post("/api/v1/auth/demo-login", json={"role": "technician"})
     assert demo_res.status_code == 200
     assert demo_res.json()["user"]["role"] == "technician"

@@ -1,0 +1,38 @@
+{
+  "battery_soh_pct": {
+    "mean": 85.08,
+    "std": 8.81,
+    "min": 54.17,
+    "max": 100.0
+  },
+  "cell_temp_c": {
+    "mean": 48.1,
+    "std": 13.29,
+    "min": 18.0,
+    "max": 84.0
+  },
+  "motor_temp_c": {
+    "mean": 63.93,
+    "std": 16.31,
+    "min": 30.0,
+    "max": 108.0
+  },
+  "vibration_rms_mms": {
+    "mean": 2.66,
+    "std": 2.49,
+    "min": 0.4,
+    "max": 9.8
+  },
+  "motor_torque_nm": {
+    "mean": 215.76,
+    "std": 57.94,
+    "min": 57.55,
+    "max": 360.0
+  },
+  "odometer_km": {
+    "mean": 70006.73,
+    "std": 38314.76,
+    "min": 5468.03,
+    "max": 144511.07
+  }
+}

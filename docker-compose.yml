@@ -5,6 +5,9 @@ services:
       dockerfile: Dockerfile
     ports:
       - "8000:8000"
+    restart: unless-stopped
+    volumes:
+      - eviot_db_data:/app/data
     environment:
       - PYTHONUNBUFFERED=1
       - APP_ENV=${APP_ENV:-development}
@@ -12,16 +15,27 @@ services:
       - BOOTSTRAP_SUPERVISOR_EMAIL=${BOOTSTRAP_SUPERVISOR_EMAIL:-}
       - BOOTSTRAP_SUPERVISOR_PASSWORD=${BOOTSTRAP_SUPERVISOR_PASSWORD:-}
       - SECRET_KEY=${SECRET_KEY:-}
-      - DATABASE_URL=sqlite+aiosqlite:///./predictive_maint.db
-      - CORS_ORIGINS=http://localhost:3000,http://127.0.0.1:3000,http://localhost:5175,http://127.0.0.1:5175
+      - DATABASE_URL=sqlite+aiosqlite:////app/data/predictive_maint.db
+      - CORS_ORIGINS=${CORS_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000,http://localhost:5175,http://127.0.0.1:5175}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health')"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
 
   frontend:
     build:
       context: ./frontend
       dockerfile: Dockerfile
       args:
-        VITE_API_URL: http://localhost:8000/api/v1
+        VITE_API_URL: ${VITE_API_URL:-http://localhost:8000/api/v1}
     ports:
       - "3000:80"
+    restart: unless-stopped
     depends_on:
-      - backend
+      backend:
+        condition: service_healthy
+
+volumes:
+  eviot_db_data:

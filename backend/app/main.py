@@ -29,6 +29,9 @@ app = FastAPI(
     title=settings.app_title,
     version=settings.app_version,
     description="Enterprise-grade commercial EV fleet predictive maintenance API with ML inference, SHAP explainability, and automated ticketing.",
+    docs_url=None if settings.is_production else "/docs",
+    redoc_url=None if settings.is_production else "/redoc",
+    openapi_url=None if settings.is_production else "/openapi.json",
     lifespan=lifespan
 )
 

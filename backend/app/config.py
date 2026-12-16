@@ -1,6 +1,6 @@
 """
 Centralized application configuration loaded from environment variables and optional .env file.
-Enforces fail-closed SECRET_KEY validation when APP_ENV=production.
+Fails closed on weak secrets, wildcard CORS, and demo auth outside development mode.
 """
 import os
 import secrets
@@ -25,16 +25,32 @@ _WEAK_SECRETS = {
 }
 
 
-def _resolve_secret_key(app_env: str) -> str:
-    raw = os.getenv("SECRET_KEY", "").strip()
-    if raw in _WEAK_SECRETS:
-        if app_env.lower() == "production":
+def _resolve_secret_key(app_env: str, raw: str | None = None) -> str:
+    val = (os.getenv("SECRET_KEY", "") if raw is None else raw).strip()
+    if val in _WEAK_SECRETS:
+        if app_env.strip().lower() != "development":
             raise RuntimeError(
-                "SECRET_KEY must be configured with a strong random value when APP_ENV=production."
+                f"SECRET_KEY must be configured with a strong random value when APP_ENV={app_env}."
             )
         # Generate an ephemeral per-process secret for local development and tests
         return secrets.token_urlsafe(32)
-    return raw
+    return val
+
+
+def _resolve_demo_auth(app_env: str, raw: str | None = None) -> bool:
+    if app_env.strip().lower() == "production":
+        return False
+    val = (os.getenv("ENABLE_DEMO_AUTH", "false") if raw is None else raw).strip().lower()
+    return val in ("1", "true", "yes")
+
+
+def _resolve_cors_origins(app_env: str, raw: str | None = None) -> str:
+    val = (os.getenv("CORS_ORIGINS", "*") if raw is None else raw).strip()
+    if app_env.strip().lower() == "production" and (not val or val == "*"):
+        raise RuntimeError(
+            "CORS_ORIGINS must specify explicit frontend origin(s) (cannot be '*') when APP_ENV=production."
+        )
+    return val
 
 
 class Settings(BaseModel):
@@ -49,12 +65,16 @@ class Settings(BaseModel):
     database_url: str = os.getenv(
         "DATABASE_URL", "sqlite+aiosqlite:///./predictive_maint.db"
     )
-    cors_origins: str = os.getenv("CORS_ORIGINS", "*")
+    cors_origins: str = _resolve_cors_origins(os.getenv("APP_ENV", "development"))
     secret_key: str = _resolve_secret_key(os.getenv("APP_ENV", "development"))
-    enable_demo_auth: bool = os.getenv("ENABLE_DEMO_AUTH", "true").lower() in ("1", "true", "yes")
+    enable_demo_auth: bool = _resolve_demo_auth(os.getenv("APP_ENV", "development"))
     bootstrap_supervisor_email: str = os.getenv("BOOTSTRAP_SUPERVISOR_EMAIL", "").strip()
     bootstrap_supervisor_password: str = os.getenv("BOOTSTRAP_SUPERVISOR_PASSWORD", "").strip()
     max_batch_csv_rows: int = int(os.getenv("MAX_BATCH_CSV_ROWS", "25000"))
+
+    @property
+    def is_production(self) -> bool:
+        return self.app_env.strip().lower() == "production"
 
     @property
     def cors_origins_list(self) -> List[str]:

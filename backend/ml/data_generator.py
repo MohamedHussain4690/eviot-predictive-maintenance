@@ -227,6 +227,24 @@ def compute_training_drift_baselines(
     }
 
 
+def load_or_compute_drift_baselines() -> dict[str, dict[str, float]]:
+    """Load cached drift_baselines.json artifact to avoid slow cold-start imports, or compute if absent."""
+    import json
+
+    artifact_path = Path(__file__).parent / "artifacts" / "drift_baselines.json"
+    if artifact_path.exists():
+        with open(artifact_path, "r", encoding="utf-8") as f:
+            return json.load(f)
+    baselines = compute_training_drift_baselines()
+    try:
+        artifact_path.parent.mkdir(parents=True, exist_ok=True)
+        with open(artifact_path, "w", encoding="utf-8") as f:
+            json.dump(baselines, f, indent=2)
+    except OSError:
+        pass
+    return baselines
+
+
 def _generate_synthetic_data(seed: int = 42, n_samples: int = 30000) -> pd.DataFrame:
     """Generate longitudinal EV trajectories with default physical anchor (matches split anchor)."""
     rng = np.random.default_rng(seed)

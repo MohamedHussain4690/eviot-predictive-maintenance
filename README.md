@@ -169,7 +169,7 @@ Configure variables from [`.env.example`](.env.example):
 | `DATABASE_URL` | Backend | Async SQLAlchemy database URL | `sqlite+aiosqlite:///./predictive_maint.db` |
 | `CORS_ORIGINS` | Backend | Comma-separated allowed frontend origins (or `*`) | `https://your-frontend.vercel.app` |
 | `SECRET_KEY` | Backend | HS256 JWT signing secret (ephemeral per-process in dev when unset; mandatory in production) | `<SECURE_RANDOM_STRING>` |
-| `ENABLE_DEMO_AUTH` | Backend | Enables 1-click Demo Supervisor / Technician login buttons (`false` by default in Docker Compose) | `false` |
+| `ENABLE_DEMO_AUTH` | Backend | Enables 1-click Demo login outside production (`false` by default; always blocked when `APP_ENV=production`) | `false` |
 | `BOOTSTRAP_SUPERVISOR_EMAIL` | Backend | Optional bootstrap admin email created on first DB boot when `ENABLE_DEMO_AUTH=false` | `ops@fleet.example.com` |
 | `BOOTSTRAP_SUPERVISOR_PASSWORD` | Backend | Optional bootstrap admin password paired with `BOOTSTRAP_SUPERVISOR_EMAIL` | `<SECURE_PASSWORD>` |
 | `VITE_API_URL` | Frontend | Base URL of the deployed FastAPI API | `<YOUR_DEPLOYED_BACKEND_URL>/api/v1` |
@@ -185,8 +185,15 @@ Configure variables from [`.env.example`](.env.example):
    ```bash
    uvicorn app.main:app --host 0.0.0.0 --port $PORT
    ```
-4. Add environment variables `DATABASE_URL=sqlite+aiosqlite:///./predictive_maint.db` and `CORS_ORIGINS=https://<your-vercel-domain>.vercel.app`.
-5. Pre-trained `.joblib` artifacts in `backend/ml/artifacts/` are tracked in Git so inference and SHAP explainability initialize immediately on startup.
+4. Attach a **Persistent Disk** mounted at `/var/data` (or point to managed Postgres) and configure **all** required production environment variables:
+   - `APP_ENV=production` *(disables `/docs`, `/redoc`, demo auth, and refuses wildcard CORS)*
+   - `SECRET_KEY=<STRONG_RANDOM_32+_CHAR_SECRET>` *(mandatory when `APP_ENV != development`)*
+   - `ENABLE_DEMO_AUTH=false`
+   - `BOOTSTRAP_SUPERVISOR_EMAIL=ops@fleet.example.com`
+   - `BOOTSTRAP_SUPERVISOR_PASSWORD=<STRONG_PASSWORD>`
+   - `DATABASE_URL=sqlite+aiosqlite:////var/data/predictive_maint.db`
+   - `CORS_ORIGINS=https://<your-vercel-domain>.vercel.app` *(exact origin required; `*` is rejected in production)*
+5. Pre-trained `.joblib` artifacts and `drift_baselines.json` in `backend/ml/artifacts/` are tracked in Git so inference, drift monitoring, and SHAP initialize cleanly without full CSV recomputation.
 
 ### Deploy Frontend on Vercel
 

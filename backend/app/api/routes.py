@@ -8,11 +8,11 @@ import time
 import pandas as pd
 import numpy as np
 from typing import List
-from fastapi import APIRouter, Depends, HTTPException, Request, status, UploadFile, File, Query
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status, UploadFile, File, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from sqlalchemy.orm import selectinload
-from sqlalchemy import desc
+from sqlalchemy import desc, text
 
 from app.auth import create_access_token, get_current_user, verify_password
 from app.config import settings
@@ -56,19 +56,33 @@ def _prune_login_attempts(key: str, now: float) -> deque[float]:
 
 
 @router.get("/health")
-async def health_check():
-    """Health check endpoint returning loaded model metrics."""
-    return {
-        "status": "healthy" if predictor.is_loaded else "degraded",
+async def health_check(response: Response, db: AsyncSession = Depends(get_db)):
+    """Health check endpoint verifying database connectivity and ML model readiness."""
+    db_ok = False
+    try:
+        await db.execute(text("SELECT 1"))
+        db_ok = True
+    except Exception:
+        db_ok = False
+
+    healthy = bool(predictor.is_loaded and db_ok)
+    if not healthy:
+        response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
+
+    payload: dict = {
+        "status": "healthy" if healthy else "degraded",
+        "database": "connected" if db_ok else "unavailable",
         "model_loaded": predictor.is_loaded,
-        "demo_auth_enabled": settings.enable_demo_auth,
-        "metrics": predictor.metrics
+        "metrics": predictor.metrics,
     }
+    if not settings.is_production:
+        payload["demo_auth_enabled"] = settings.enable_demo_auth
+    return payload
 
 
-from ml.data_generator import compute_training_drift_baselines
+from ml.data_generator import load_or_compute_drift_baselines
 
-_TRAINING_DRIFT_BASELINES: dict[str, dict[str, float]] = compute_training_drift_baselines()
+_TRAINING_DRIFT_BASELINES: dict[str, dict[str, float]] = load_or_compute_drift_baselines()
 
 
 @router.get("/monitoring/drift")
@@ -173,8 +187,8 @@ async def login(credentials: LoginRequest, request: Request, db: AsyncSession = 
 
 @router.post("/auth/demo-login", response_model=AuthTokenResponse)
 async def demo_login(request: DemoLoginRequest, db: AsyncSession = Depends(get_db)):
-    """Issue a signed bearer token for a seeded demo role when ENABLE_DEMO_AUTH is enabled."""
-    if not settings.enable_demo_auth:
+    """Issue a signed bearer token for a seeded demo role when enabled outside production."""
+    if settings.is_production or not settings.enable_demo_auth:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Demo authentication is disabled in this environment",
