@@ -1,6 +1,8 @@
 # EVIoT Fleet Predictive Maintenance Portal
 
-An end-to-end **commercial electric vehicle (EV) fleet predictive maintenance platform** combining real-time telemetry ingestion, **XGBoost + LightGBM** failure forecasting, **SHAP `TreeExplainer`** root-cause attribution, automated **P1/P2 maintenance work-order triage**, and a dual-polarity industrial **React 18 + TypeScript** operations console (designed primarily for `1280px+` desktop workstations with responsive wrapping on smaller screens).
+**Live Production Console:** [eviot-predictive-maintenance.vercel.app](https://eviot-predictive-maintenance.vercel.app) *(Vercel Frontend + Render FastAPI ML Backend)*
+
+An end-to-end **commercial electric vehicle (EV) fleet predictive maintenance platform** combining real-time telemetry ingestion, **XGBoost + LightGBM** failure forecasting, **SHAP `TreeExplainer`** root-cause attribution, closed-loop **P1/P2 maintenance work-order triage**, and a dual-polarity industrial **React 18 + TypeScript** operations console (designed primarily for `1280px+` desktop workstations with responsive wrapping on smaller screens).
 
 ---
 
@@ -44,12 +46,12 @@ Commercial electric delivery vans (`EV-FLT-101`–`EV-FLT-108`) face high operat
 
 ## 3. Core Platform Capabilities
 
-- **Fleet Telemetry Matrix:** Responsive 2-column asset card grid displaying live risk tier (`HEALTHY`, `WARNING`, `CRITICAL`), risk index progress bar, Remaining Useful Life (`RUL`) countdown, and monotonic lifetime odometer (`km`) progression.
-- **Bidirectional SHAP Diagnostics:** Feature-level attribution powered by `shap.TreeExplainer`, rendering unscaled sensor values alongside crimson (`increases_risk`) and emerald (`decreases_risk`) impact bars.
+- **Fleet Telemetry Matrix:** Responsive 2-column asset card grid displaying live risk tier (`HEALTHY`, `WARNING`, `CRITICAL`), proportional risk bar, Remaining Useful Life (`RUL`) countdown, and monotonic lifetime odometer (`km`) progression.
+- **Bidirectional SHAP Diagnostics:** Feature-level attribution powered by `shap.TreeExplainer`, rendering unscaled sensor values alongside proportional crimson (`increases_risk`) and emerald (`decreases_risk`) impact bars.
 - **Interactive Sensor Stress Sandbox:** Adjust cell temperature, battery SoH, vibration RMS, and motor torque sliders to run real-time what-if inference and observe live risk, RUL, and SHAP updates.
-- **RBAC Maintenance Work Orders:** Automated P1/P2 ticket creation on critical risk detections with non-healthy fault-mode fallback (`Battery`, `Thermal`, `Drivetrain`), root-cause chips, status filtering (`ALL`, `OPEN`, `IN PROGRESS`, `RESOLVED`), and role-separated controls (`SUPERVISOR` technician assignment vs. `TECHNICIAN` repair & resolution).
-- **Batch CSV Diagnostics (Up to 50MB):** Score entire fleet CSV exports in one upload with automatic `0–1` percentage normalization, summary KPI breakdown (`TOTAL SCORED`, `CRITICAL`, `WARNING`, `HEALTHY`, `AVG FLEET RUL`), and tier-filtered results inspection.
-- **Authentication & RBAC Enforcement:** All fleet data, inference, simulation, batch CSV, and work-order routes require HS256 JWT bearer authentication (`POST /api/v1/auth/login` or dev-gated `POST /api/v1/auth/demo-login` when `ENABLE_DEMO_AUTH=true`), with server-enforced role guards (`SUPERVISOR` technician assignment vs. `TECHNICIAN` repair & resolution).
+- **Prescriptive RBAC Work Orders & Closed-Loop Resolution:** Automated P1/P2 ticket creation with non-healthy fault-mode fallback (`Battery`, `Thermal`, `Drivetrain`), SHAP root-cause chips, tailored repair playbooks (`title`, parts checklist, estimated service minutes), and closed-loop sensor recovery on resolution (`SUPERVISOR` assignment vs. `TECHNICIAN` repair & resolution).
+- **Schema-Resilient Batch CSV Diagnostics (Up to 50MB):** Score partial or full external fleet CSVs with case-insensitive column aliasing, baseline imputation notices, searchable selective vehicle SHAP inspection, and one-click promotion (`POST /api/v1/fleet/promote-batch-vehicle`) into the live matrix, chart, and work-order queue.
+- **Production Auth, Drift Monitoring & Retention:** Fail-closed production configuration (`APP_ENV=production` disables demo auth, wildcard CORS, and `/docs`), HS256 JWT RBAC enforcement, live feature drift monitoring (`GET /api/v1/monitoring/drift`), and rolling telemetry retention pruning.
 
 ---
 
@@ -135,18 +137,18 @@ predictive-maintenance-portal/
 ├── frontend/
 │   ├── src/
 │   │   ├── components/
-│   │   │   ├── CommandHeader.tsx         # Single-row telemetry bar, KPI counters, role & stream controls
+│   │   │   ├── CommandHeader.tsx         # Telemetry bar, live drift pill, KPI counters, role & stream controls
 │   │   │   ├── FleetMatrix.tsx           # 2-column EV fleet asset card grid
 │   │   │   ├── TelemetryTrendChart.tsx   # Multi-sensor Recharts waveform viewer
 │   │   │   ├── DiagnosticsInspector.tsx  # Sticky SHAP risk driver inspector & stress sandbox
-│   │   │   ├── TicketTriageQueue.tsx     # Two-tier RBAC work-order triage queue
-│   │   │   └── BatchUploadDrawer.tsx     # 50MB CSV upload drawer with full fleet tier filters
+│   │   │   ├── TicketTriageQueue.tsx     # Prescriptive RBAC work-order triage queue
+│   │   │   └── BatchUploadDrawer.tsx     # Schema-resilient 50MB CSV inspector & fleet promoter
 │   │   ├── lib/
 │   │   │   ├── api.ts                    # Typed REST API client
 │   │   │   └── risk.ts                   # Shared risk tier, RUL, failure mode & SHAP formatting helpers
 │   │   ├── types/telemetry.ts            # TypeScript domain interfaces
 │   │   ├── App.tsx                       # Dual-polarity workspace layout & polling state
-│   │   └── index.css                     # Inter + IBM Plex Mono theme tokens
+│   │   └── index.css                     # Space Grotesk, Public Sans & JetBrains Mono theme tokens
 │   ├── Dockerfile                    # Multi-stage Node 20 -> Nginx static container
 │   ├── package.json                  # React 18, TypeScript, Vite, Tailwind CSS v4, Recharts
 │   └── tsconfig.json                 # Strict TypeScript configuration
